@@ -266,7 +266,7 @@
       {%- set raw_comment = (verification_comments | default({})).get(k, '') if not monitoring or v != 'ok' else '' %}
       {%- set comment_text = (raw_comment | to_nice_json(indent=2)) if raw_comment is mapping or (raw_comment is sequence and raw_comment is not string) else (raw_comment | string | trim) %}
       {%- set status = status_from(v, '' if monitoring else comment_text) | trim %}
-      <tr><td class="status-cell">{{ badge(status) }}</td><td><div class="cn">{{ (monitoring_labels | default({})).get(k, k[16:]) if monitoring else k }}</div>{% if not monitoring or v == 'ok' %}{{ render_special_value(k, v) }}{% endif %}{% if comment_text != '' %}<div class="comment"><span class="comment-lbl">NOTE</span>{{ render_comment(raw_comment) }}</div>{% endif %}</td></tr>
+      <tr><td class="status-cell">{{ badge(status) }}</td><td><div class="cn">{{ (monitoring_labels | default({})).get(k, k[16:]) if monitoring else k }}</div>{% if not monitoring or v == 'ok' %}{{ render_special_value(k, v) }}{% endif %}{% if comment_text != '' %}<div class="comment"><span class="comment-lbl">NOTE</span>{{ (comment_text | e) if monitoring else render_comment(raw_comment) }}</div>{% endif %}</td></tr>
       {%- endfor %}
     </tbody></table>
   {% if embedded %}</div>{% else %}</section>{% endif %}

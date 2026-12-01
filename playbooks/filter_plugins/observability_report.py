@@ -111,13 +111,19 @@ def observability_report(results, comments=None, frontends=None, nodes=None):
         labels[group_key] = CHECK_LABELS.get(name, name)
         categories[group_key] = category
     for key, members in groups.items():
-        failed = [host for host, value, _ in members
+        failed = [(host, detail) for host, value, detail in members
                   if any(token in value.lower() for token in ('failed', 'error', 'unreachable'))
                   and not value.lower().startswith('skipped')]
         skipped = [host for host, value, _ in members if value.lower().startswith('skipped')]
         if failed:
             output[key] = 'failed'
-            notes[key] = ', '.join(dict.fromkeys(failed))
+            reasons = []
+            for host, detail in failed:
+                reason = ' '.join(str(detail or '').split())
+                if len(reason) > 240:
+                    reason = reason[:237] + '...'
+                reasons.append(f'{host}: {reason}' if reason else host)
+            notes[key] = ', '.join(dict.fromkeys(reasons))
         elif skipped:
             output[key] = ('skipped — not evaluated' if len(skipped) == len(members)
                            else 'warning — partially evaluated')

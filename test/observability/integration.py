@@ -4,6 +4,7 @@
 Usage: python3 test/observability/integration.py /path/to/ansible-playbook
 No SSH hosts, real systemctl operations or real cloud APIs are involved.
 """
+import base64
 import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -39,6 +40,9 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path
         port = self.server.server_address[1]
         data = {}
+        if path == '/api/datasources' and self.headers.get('Authorization') != self.expected_authorization:
+            self.send_error(401)
+            return
         if path in ('/-/ready', '/-/healthy'):
             data = 'ready'
         elif path.startswith('/metrics/'):
@@ -103,7 +107,6 @@ def main():
         inventory = {
             'all': {'vars': {'ansible_connection': 'local', 'ansible_become': False,
                             'ansible_python_interpreter': sys.executable, 'one_version': '7.4.1',
-                            'observability_auth': {'grafana': {'token': 'fixture-secret-do-not-print'}},
                             'observability': {
                                 'attempts': 1, 'prometheus_url': base, 'grafana_url': base,
                                 'alertmanager_url': base, 'require_grafana_auth': True,
@@ -112,10 +115,17 @@ def main():
                     'children': {group: {'hosts': {'fixture-fe': {'ansible_host': '127.0.0.1'}}}
                                  for group in ['frontend', 'node', 'grafana']}}}
         inventory_path = work / 'inventory.yml'
-        inventory_path.write_text(json.dumps(inventory))  # JSON is valid YAML inventory.
         try:
             for broken in (False, True):
                 Handler.broken = broken
+                if broken:
+                    Handler.expected_authorization = 'Bearer fixture-secret-do-not-print'
+                    credentials = {'token': 'fixture-secret-do-not-print'}
+                else:
+                    Handler.expected_authorization = 'Basic ' + base64.b64encode(b'admin:opennebula').decode()
+                    credentials = {'username': 'admin', 'password': 'opennebula'}
+                inventory['all']['vars']['observability_auth'] = {'grafana': credentials}
+                inventory_path.write_text(json.dumps(inventory))
                 prefix = str(work / ('broken' if broken else 'healthy'))
                 report = Path(prefix + '.json')
                 suite = yaml.safe_load((REPO / 'playbooks/validation.yml').read_text())
@@ -133,7 +143,11 @@ def main():
                     raise AssertionError('No report generated:\n' + result.stdout)
                 rows = [{'key': key, 'value': value} for key, value in json.loads(report.read_text()).items()]
                 failures = [row for row in rows if row['value'] == 'failed']
+                assert any(row['key'].endswith(' / opennebula exporter') for row in rows), rows
+                assert 'VALUE_SPECIFIED_IN_NO_LOG_PARAMETER' not in report.read_text()
+                assert Handler.expected_authorization not in result.stdout
                 if broken:
+                    assert any(' / opennebula target' in row['key'] for row in rows)
                     assert any('lvm target' in row['key'] for row in failures), failures
                 else:
                     assert not failures, failures

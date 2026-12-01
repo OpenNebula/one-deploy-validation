@@ -52,7 +52,7 @@ class ReportTests(unittest.TestCase):
                    'Observability / fe-1 / Grafana health': 'failed'}
         grouped = module.observability_report(results, {k: 'details' for k in results})
         self.assertEqual(grouped['results'], {'Observability / services / Grafana readiness': 'failed'})
-        self.assertEqual(grouped['comments'], {'Observability / services / Grafana readiness': 'fe-1'})
+        self.assertEqual(grouped['comments'], {'Observability / services / Grafana readiness': 'fe-1: details'})
         self.assertEqual(len(results), 2)
 
     def test_success_has_no_notes_and_other_checks_are_unchanged(self):

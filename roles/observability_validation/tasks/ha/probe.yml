@@ -36,7 +36,7 @@
                     'frontend_hosts': _obs_ha_active_frontends | d([]),
                     'require_progress': _obs_ha_progress | d(false),
                     'previous_samples': (_obs_ha_baselines | d({})).get(_obs_ha_peer, {})}) }}
-    auth: "{{ hostvars[_obs_ha_peer].observability_auth | d(observability_auth | d({})) }}"
+    auth: "{{ hostvars[_obs_ha_peer].observability_auth | d(observability_auth | d({})) | odv_probe_authorization }}"
   delegate_to: "{{ _obs_ha_witness if _obs_ha_via_vip | d(false) else _obs_ha_peer }}"
   register: _obs_ha_probe
   changed_when: false

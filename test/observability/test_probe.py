@@ -119,6 +119,19 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual({target['name'] for target in result['expected_targets']}, {'node', 'libvirt', 'lvm'})
         self.assertTrue(all(r['value'] == 'ok' for r in result['results']))
 
+    def test_auth_redaction_preserves_public_check_names(self):
+        encoded = probe.base64.b64encode(b'admin:opennebula').decode()
+        p = probe.Probe({'host': 'fe-0'}, {'grafana': 'Basic ' + encoded, 'prometheus': 'Bearer test-token'})
+        p.record('opennebula exporter', False, 'remote detail: opennebula test-token ' + encoded)
+        self.assertEqual(p.results[0]['key'], 'Observability / fe-0 / opennebula exporter')
+        self.assertEqual(p.results[0]['comment'], 'remote detail: [redacted] [redacted] [redacted]')
+
+    def test_cli_failure_reports_reason_without_stderr_credentials(self):
+        error = probe.subprocess.CompletedProcess([], 255, '', 'secret-token: Connection refused')
+        with patch.object(probe.subprocess, 'run', return_value=error):
+            with self.assertRaisesRegex(ValueError, r'^onehost list exited with code 255 \(connection refused\)$'):
+                probe.run_command(['runuser', '-u', 'oneadmin', '--', 'onehost', 'list', '--json'])
+
     def test_missing_target_is_failure_not_vacuous_success(self):
         p = self.make()
         p.target(dict(p.exporter_config('node'), host='fe-0', aliases=['192.0.2.1']), [])
@@ -214,7 +227,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_grafana_datasource_and_dashboards(self):
         p = self.make()
-        p.auth = {'grafana': {'token': 'do-not-leak'}}
+        p.auth = {'grafana': 'Bearer do-not-leak'}
         responses = [[{'name': 'prometheus', 'type': 'prometheus', 'uid': 'one', 'isDefault': True}],
                      vector([1, 1]), [{'title': t, 'uid': t} for t in ['OpenNebula', 'Hosts', 'Virtual Machine']]]
         for title in ['OpenNebula', 'Hosts', 'Virtual Machine']:
@@ -261,7 +274,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_dashboard_datasource_uid_must_match(self):
         p = self.make(dashboards=['OpenNebula'])
-        p.auth = {'grafana': {'token': 'token'}}
+        p.auth = {'grafana': 'Bearer token'}
         responses = [[{'name': 'prometheus', 'type': 'prometheus', 'uid': 'expected'}],
                      vector([1]), [{'title': 'OpenNebula', 'uid': 'dash'}],
                      {'dashboard': {'panels': [{'type': 'timeseries', 'targets': [{}],
@@ -296,7 +309,7 @@ class ProbeTests(unittest.TestCase):
         for strict, expected in [(False, 'ok'), (True, 'failed')]:
             p = self.make(dashboards=['OpenNebula'], grafana_prometheus_url='http://172.20.0.26:9090',
                           grafana_require_datasource_url=strict)
-            p.auth = {'grafana': {'token': 'token'}}
+            p.auth = {'grafana': 'Bearer token'}
             responses = [[{'name': 'prometheus', 'type': 'prometheus',
                           'uid': 'one', 'url': 'http://fe-0:9090'}], vector([1, 0]),
                          [{'title': 'OpenNebula', 'uid': 'dash'}],

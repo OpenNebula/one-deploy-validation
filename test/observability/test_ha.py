@@ -88,7 +88,7 @@ class HATests(unittest.TestCase):
 
     def test_grafana_uses_owners_credentials(self):
         p = probe()
-        p.auth = {'grafana': {'token': 'owner-specific-token'}}
+        p.auth = {'grafana': 'Bearer owner-specific-token'}
         def grafana():
             p.record('Grafana health', True)
             p.record('Grafana Prometheus datasource', True)

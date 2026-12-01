@@ -58,7 +58,7 @@
       observability_probe:
         phase: vm
         config: "{{ odv_observability_config | combine({'vm_id': _obs_vm_id}) }}"
-        auth: "{{ observability_auth | d({}) }}"
+        auth: "{{ observability_auth | d({}) | odv_probe_authorization }}"
       register: _obs_vm_probe
       until: _obs_vm_probe.results is defined and _obs_vm_probe.results | length == 1 and _obs_vm_probe.results[0].value == 'ok'
       retries: "{{ observability_vm.retries | d(observability_vm_defaults.retries) }}"

@@ -54,9 +54,21 @@ def fresh_target(target, max_age, now=None):
 def run_command(argv):
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=20, check=False)
+        if proc.returncode:
+            # stderr may contain credentials, URLs or response bodies. Quote only
+            # recognised diagnostic phrases, never the entire remote message.
+            reason = next((phrase for phrase in (
+                'connection refused', 'connection timed out', 'permission denied',
+                'authentication failed', 'failed to authenticate', 'no route to host',
+                'name or service not known', 'command not found',
+            ) if phrase in proc.stderr.lower()), '')
+            detail = f" ({reason})" if reason else ''
+            raise ValueError(f"{' '.join(argv[4:6])} exited with code {proc.returncode}{detail}")
         return proc.returncode, proc.stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return 127, ''
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{' '.join(argv[4:6])} timed out after 20s") from None
+    except OSError as exc:
+        raise ValueError(f"Could not run {' '.join(argv[4:6])}: {type(exc).__name__}") from None
 
 
 def resolve_datasource(reference, dashboard, sources, seen=()):
@@ -113,6 +125,18 @@ class Probe:
     def __init__(self, config, auth=None):
         self.c = config
         self.auth = auth or {}
+        # Findings can contain remote metric names or dashboard metadata.
+        # Scrub only their diagnostic text; check IDs and target names are public.
+        self.secrets = set()
+        for header in self.auth.values():
+            scheme, _, value = header.partition(' ')
+            if value:
+                self.secrets.add(value)
+            if scheme == 'Basic':
+                pair = base64.b64decode(value).decode()
+                password = pair.partition(':')[2]
+                if password:
+                    self.secrets.add(password)
         self.results = []
         self.expected = []
         self.ha_data = {}
@@ -122,6 +146,8 @@ class Probe:
             self.context = ssl._create_unverified_context()
 
     def record(self, check, ok, detail='', skipped=False):
+        for secret in sorted(self.secrets, key=len, reverse=True):
+            detail = detail.replace(secret, '[redacted]')
         self.results.append({'key': 'Observability / %s / %s' % (self.c['host'], check),
                              'value': ('skipped — ' + detail) if skipped else ('ok' if ok else 'failed'),
                              'comment': '' if skipped else detail[:800]})
@@ -130,12 +156,8 @@ class Probe:
         if urllib.parse.urlsplit(url).username is not None:
             raise ValueError('Use observability_auth, not credentials in URLs')
         headers = {'Accept': 'application/json' if as_json else 'text/plain'}
-        auth = auth or {}
-        if auth.get('token'):
-            headers['Authorization'] = 'Bearer ' + auth['token']
-        elif auth.get('username'):
-            credentials = '%s:%s' % (auth['username'], auth.get('password', ''))
-            headers['Authorization'] = 'Basic ' + base64.b64encode(credentials.encode()).decode()
+        if auth:
+            headers['Authorization'] = auth
         opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=self.context))
         attempts = max(1, min(int(self.c.get('attempts', 3) if attempts is None else attempts), 10))
         for attempt in range(attempts):
@@ -475,7 +497,7 @@ class Probe:
 
     def ha_grafana(self):
         auth = self.auth.get('grafana', {})
-        if not auth.get('token') and not (auth.get('username') and auth.get('password')):
+        if not auth:
             raise ValueError('HA Grafana checks require token or username/password')
         self.grafana()
 

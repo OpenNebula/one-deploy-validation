@@ -41,7 +41,15 @@
     finding:
       key: "Observability / {{ _obs_endpoint_subject }} / {{ _obs_endpoint.name }}"
       value: "{{ 'ok' if _obs_endpoint_ok else 'failed' }}"
-      comment: "{{ '' if _obs_endpoint_ok else 'HTTP endpoint unavailable or required response fields invalid' }}"
+      comment: "{{ '' if _obs_endpoint_ok else _obs_http_failure }}"
+    _obs_http_failure: >-
+      {% if _obs_endpoint_http.unreachable | d(false) %}Ansible could not reach the host
+      {% elif _obs_status_codes and _obs_status_codes | reject('equalto', 200) | list %}
+      Expected HTTP 200 on {{ _obs_endpoint.paths | join(', ') }}; status in request order: {{ _obs_status_codes | join(', ') }} (-1 means no HTTP response)
+      {% elif _obs_endpoint.check == 'database' %}Grafana health response did not report database=ok
+      {% elif _obs_endpoint.check == 'config' %}Alertmanager status response is missing config.original
+      {% else %}Endpoint check did not complete successfully{% endif %}
+    _obs_status_codes: "{{ _obs_endpoint_http.results | d([]) | map(attribute='status', default=-1) | map('int') | list }}"
     _obs_endpoint_ok: >-
       {{ not (_obs_endpoint_http.failed | d(false)) and not (_obs_endpoint_http.unreachable | d(false))
          and _obs_endpoint_http.results | d([]) | length == _obs_endpoint.paths | length

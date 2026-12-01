@@ -34,7 +34,7 @@
     config: >-
       {{ odv_observability_config | combine({'expected_targets': odv_observability_targets,
                                             'frontend_hosts': odv_observability_frontends}) }}
-    auth: "{{ observability_auth | d({}) }}"
+    auth: "{{ observability_auth | d({}) | odv_probe_authorization }}"
   register: odv_observability_prometheus
   failed_when: false
   ignore_unreachable: true

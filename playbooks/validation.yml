@@ -85,13 +85,13 @@
   tags: [observability]
   tasks:
     - name: Run optional VM metrics scenario once
-      ansible.builtin.include_role:
+      ansible.builtin.import_role:
         name: observability_validation
         tasks_from: vm.yml
       run_once: true
       when:
         - (validation | d({})).run_observability | d(false) | bool
-        - (observability_vm | d({})).enabled | d(false) | bool
+        - (observability_vm | d({})).enabled | d(observability_vm_defaults.enabled | d(false)) | bool
         - not ansible_check_mode
 
 - name: Validate the complete alert delivery pipeline

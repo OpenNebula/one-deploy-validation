@@ -133,8 +133,9 @@ observability_vm:
   # template_id: 0
   # retries: 30
   # delay: 10
-# Advanced VM timing defaults; keep the complete mapping when overriding it.
+# VM scenario defaults; keep the complete mapping when overriding it.
 # observability_vm_defaults:
+#   enabled: false
 #   retries: 30
 #   delay: 10
 #   cleanup_retries: 12

@@ -73,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/v1/rules':
             data = {'status': 'success', 'data': {'groups': [{'rules': [{'type': 'alerting', 'name': 'FixtureAlert', 'health': 'ok', 'lastError': ''}]}]}}
         elif path == '/api/v1/alertmanagers':
-            data = {'status': 'success', 'data': {'activeAlertmanagers': [{'url': 'http://127.0.0.1:9093/api/v2/alerts'}]}}
+            data = {'status': 'success', 'data': {'activeAlertmanagers': [{'url': f'http://127.0.0.1:{self.server.server_port}/api/v2/alerts'}]}}
         else:
             self.send_error(404)
             return
@@ -107,6 +107,7 @@ def main():
         inventory = {
             'all': {'vars': {'ansible_connection': 'local', 'ansible_become': False,
                             'ansible_python_interpreter': sys.executable, 'one_version': '7.4.1',
+                            'observability_ha': {'alertmanager_port': server.server_port},
                             'observability': {
                                 'attempts': 1, 'prometheus_url': base, 'grafana_url': base,
                                 'alertmanager_url': base, 'require_grafana_auth': True,

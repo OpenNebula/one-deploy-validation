@@ -25,6 +25,16 @@ class ProbeTests(unittest.TestCase):
         config.update(kwargs)
         return probe.Probe(config)
 
+    def test_alertmanager_discovery_reports_expected_and_discovered_ports(self):
+        frontend = dict(host='fe-0', aliases=['localhost'], alertmanager_port=19093)
+        p = self.make(frontend_hosts=[frontend])
+        response = {'status': 'success', 'data': {'activeAlertmanagers': [
+            {'url': 'http://user:secret@localhost:9093/api/v2/alerts?token=hidden'}]}}
+        with patch.object(p, 'prom_get', return_value=response):
+            p.alertmanager_targets()
+        self.assertEqual(p.results[0]['value'], 'failed')
+        self.assertEqual(p.results[0]['comment'], 'Expected fe-0:19093, discovered localhost:9093')
+
     def vm_fixture(self):
         return {'VM': {'ID': '42', 'STATE': '3', 'LCM_STATE': '3',
                        'DEPLOY_ID': '4c3cef04-1577-48d8-a332-f04f3e48880d', 'HISTORY_RECORDS': {'HISTORY': [

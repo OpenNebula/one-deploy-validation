@@ -97,6 +97,7 @@ observability_auth:
     password: "{{ lookup('ansible.builtin.env', 'GRAFANA_PASSWORD') | default('admin', true) }}"
 
 observability_vm_defaults:
+  enabled: false
   retries: 30
   delay: 10
   cleanup_retries: 12

@@ -328,8 +328,10 @@ class Probe:
         self.check('OpenNebula host coverage', self.host_coverage)
 
     def reload_status(self):
-        values = vector_values(self.query('prometheus_config_last_reload_successful'))
-        self.record('Prometheus loaded configuration', bool(values) and all(v == 1 for v in values))
+        metric = 'prometheus_config_last_reload_successful'
+        values = vector_values(self.query(metric))
+        self.record('Prometheus loaded configuration', bool(values) and all(v == 1 for v in values),
+                    f'{metric}: expected 1, got {values}' if values else f'{metric}: no samples')
 
     def rules(self):
         response = self.prom_get('/api/v1/rules')
@@ -369,10 +371,17 @@ class Probe:
         if response.get('status') != 'success':
             raise ValueError('Alertmanager discovery API did not return success')
         targets = response['data'].get('activeAlertmanagers', [])
+        discovered = []
+        for target in targets:
+            url = urllib.parse.urlsplit(target['url'])
+            address = f'[{url.hostname}]' if ':' in (url.hostname or '') else url.hostname
+            discovered.append(f'{address}:{url.port}' if url.port else str(address))
         for host in self.c.get('frontend_hosts', []):
+            port = int(host['alertmanager_port'])
             present = any(self.match_target({'scrapeUrl': target['url'], 'labels': {'job': 'alertmanager'}},
-                                           dict(host, job='alertmanager', port=9093)) for target in targets)
-            self.record('Alertmanager discovery / ' + host['host'], present)
+                                           dict(host, job='alertmanager', port=port)) for target in targets)
+            detail = '' if present else f"Expected {host['host']}:{port}, discovered {', '.join(discovered) or 'no active Alertmanagers'}"
+            self.record('Alertmanager discovery / ' + host['host'], present, detail)
 
     def host_coverage(self):
         rc, output = run_command(['runuser', '-u', 'oneadmin', '--', 'onehost', 'list', '--json'])

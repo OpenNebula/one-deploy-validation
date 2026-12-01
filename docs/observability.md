@@ -166,7 +166,7 @@ including `one_vm_id`, `job`, `instance`, libvirt `domain=one-<VM ID>` and the c
 `one_host_id`. It checks presence and identity, not updates under generated load.
 
 `observability_vm.retries` / `delay` override waiting (defaults 30 / 10 seconds).
-`observability_vm_defaults` contains all technical timings: `retries: 30`, `delay: 10`,
+`observability_vm_defaults.enabled` defaults to `false`. The timing defaults are `retries: 30`, `delay: 10`,
 `cleanup_retries: 12`, `cleanup_delay: 5`. Override that complete mapping if changing
 cleanup timing; `observability_vm.cleanup_retries` is not a supported override.
 
@@ -256,7 +256,7 @@ triggers recovery; a later successful recovery does not erase that failure.
 | `retries`, `delay`, `recovery_retries` | `36`, `5` seconds, `60`; retries after initial attempt |
 | `grafana_vip` | `auto`; check Grafana through VIP when every frontend belongs to Grafana; also accepts `true` / `false` |
 | `vip_scheme` | `http` |
-| `prometheus_port`, `alertmanager_port`, `grafana_port` | `9090`, `9093`, `3000`; VIP endpoint ports |
+| `prometheus_port`, `alertmanager_port`, `grafana_port` | `9090`, `9093`, `3000`; VIP endpoint ports. Alertmanager discovery also uses `alertmanager_port` for each expected frontend |
 | `oned_service` | `opennebula.service` |
 | `prometheus_service` | `opennebula-prometheus.service` |
 | `alertmanager_service` | `opennebula-alertmanager.service` |

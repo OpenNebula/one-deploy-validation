@@ -26,6 +26,7 @@
   vars:
     frontend:
       host: "{{ item }}"
+      alertmanager_port: "{{ hostvars[item].observability_ha.alertmanager_port | d(observability_ha_defaults.alertmanager_port) }}"
       aliases: "{{ hostvars[item].odv_observability_local.aliases | d([item, hostvars[item].ansible_host | d(item)]) }}"
 
 - name: Validate stored metrics, scrape coverage and rules from each Prometheus server

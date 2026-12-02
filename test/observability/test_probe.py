@@ -94,15 +94,17 @@ class ProbeTests(unittest.TestCase):
     def test_vm_waits_for_running(self):
         vm = self.vm_fixture()
         vm['VM']['LCM_STATE'] = '1'
-        self.assertEqual(self.run_vm(vm=vm)['value'], 'failed')
+        result = self.run_vm(vm=vm)
+        self.assertEqual(result['value'], 'failed')
+        self.assertIn('STATE=3, LCM_STATE=1 PROLOG', result['comment'])
 
     def test_additional_ovs_preserves_default_exporters(self):
         p = self.make(roles=['node'], additional_exporters=['ovs', 'ovs'])
         with patch.object(p, 'exporter', return_value='ok'):
             result = p.execute('local')
         self.assertEqual({t['name'] for t in result['expected_targets']},
-                         {'node', 'libvirt', 'lvm', 'ovs'})
-        self.assertEqual(len(result['expected_targets']), 4)
+                         {'node', 'libvirt', 'ovs'})
+        self.assertEqual(len(result['expected_targets']), 3)
 
     def test_smartctl_opt_in_adds_only_kvm_targets(self):
         for roles in (['frontend'], ['node']):
@@ -126,15 +128,24 @@ class ProbeTests(unittest.TestCase):
         with patch.object(probe, 'run_command', side_effect=AssertionError('No service checks expected')), \
                 patch.object(p, 'get', return_value=metrics):
             result = p.execute('local')
-        self.assertEqual({target['name'] for target in result['expected_targets']}, {'node', 'libvirt', 'lvm'})
+        self.assertEqual({target['name'] for target in result['expected_targets']}, {'node', 'libvirt'})
         self.assertTrue(all(r['value'] == 'ok' for r in result['results']))
 
     def test_auth_redaction_preserves_public_check_names(self):
         encoded = probe.base64.b64encode(b'admin:opennebula').decode()
         p = probe.Probe({'host': 'fe-0'}, {'grafana': 'Basic ' + encoded, 'prometheus': 'Bearer test-token'})
-        p.record('opennebula exporter', False, 'remote detail: opennebula test-token ' + encoded)
+        p.record('opennebula exporter', False, 'opennebula_host_total: opennebula test-token ' + encoded)
         self.assertEqual(p.results[0]['key'], 'Observability / fe-0 / opennebula exporter')
-        self.assertEqual(p.results[0]['comment'], 'remote detail: [redacted] [redacted] [redacted]')
+        self.assertEqual(p.results[0]['comment'], 'opennebula_host_total: [redacted] [redacted] [redacted]')
+
+    def test_proxy_is_disabled_and_network_error_has_safe_reason(self):
+        p = self.make()
+        with patch.object(probe.urllib.request, 'build_opener') as build:
+            build.return_value.open.side_effect = probe.urllib.error.URLError(
+                ConnectionRefusedError(111, 'private server response'))
+            with self.assertRaisesRegex(ValueError, r'^HTTP request failed \(Connection refused\)$'):
+                p.get('http://127.0.0.1:9090')
+            self.assertEqual(build.call_args.args[0].proxies, {})
 
     def test_cli_failure_reports_reason_without_stderr_credentials(self):
         error = probe.subprocess.CompletedProcess([], 255, '', 'secret-token: Connection refused')

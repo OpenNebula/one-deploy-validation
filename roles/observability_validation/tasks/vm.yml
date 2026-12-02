@@ -1,12 +1,5 @@
 ---
 # Explicit opt-in. Run on one frontend to avoid creating one VM per HA member.
-- name: Validate VM scenario settings
-  ansible.builtin.assert:
-    that:
-      - observability_vm.vm_id is not defined
-      - (observability_vm.template_id | d('') | string) is match('^[0-9]+$')
-    fail_msg: "Set numeric observability_vm.template_id. This scenario always creates a new VM; vm_id is not supported."
-
 - name: Initialize VM scenario
   ansible.builtin.set_fact:
     _obs_vm_id: ""
@@ -15,6 +8,13 @@
 
 - name: Create a test VM and check its metrics
   block:
+    - name: Validate VM scenario settings
+      ansible.builtin.assert:
+        that:
+          - observability_vm.vm_id is not defined
+          - (observability_vm.template_id | d('') | string) is match('^[0-9]+$')
+        fail_msg: "Set numeric observability_vm.template_id. This scenario always creates a new VM; vm_id is not supported."
+
     - name: Read the source template for resource tracking
       become: true
       become_user: oneadmin
@@ -84,8 +84,8 @@
         result_key: "Observability / {{ inventory_hostname }} / VM metrics present"
         result_value: failed
         result_comment: >-
-          VM {{ _obs_vm_id | default('unknown') }}:
-          {{ ((_obs_vm_probe | d({})).results | d([{'comment': 'VM creation or probe execution failed; see task output.'}]))[0].comment }}
+          {{ (_obs_vm_probe.results | d([]) | map(attribute='comment') | first)
+             | d(ansible_failed_result.msg | d('VM creation or probe execution failed'), true) }}
 
   always:
     - name: Remove the monitoring VM and verify cleanup

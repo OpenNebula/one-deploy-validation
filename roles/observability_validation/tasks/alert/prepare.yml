@@ -1,5 +1,6 @@
 ---
 - name: Store frontend-specific alert settings
+  no_log: true
   ansible.builtin.set_fact:
     _obs_alert_states: >-
       {{ _obs_alert_states | combine({_obs_alert_peer: {'cfg': observability_alert_defaults
@@ -14,6 +15,7 @@
 - name: Require direct frontend endpoints and bounded polling
   ansible.builtin.assert:
     that:
+      - hostvars[_obs_alert_peer]._obs_alert_residue | d([]) | length == 0
       - _obs_cfg.wait_timeout | int >= 10
       - _obs_cfg.wait_timeout | int <= 600
       - _obs_cfg.poll_interval | int >= 1
@@ -38,6 +40,7 @@
     _obs_result: "{{ _obs_alert_operation }}"
 
 - name: Track acquired lock
+  no_log: true
   ansible.builtin.set_fact:
     _obs_alert_states: "{{ _obs_alert_states | combine({_obs_alert_peer: {'locked': true}}, recursive=true) }}"
 
@@ -55,6 +58,7 @@
     _obs_result: "{{ _obs_alert_directory }}"
 
 - name: Track transaction directory for cleanup
+  no_log: true
   ansible.builtin.set_fact:
     _obs_alert_states: "{{ _obs_alert_states | combine({_obs_alert_peer: {'directory': _obs_alert_directory.path}}, recursive=true) }}"
 
@@ -177,6 +181,7 @@
     _obs_result: "{{ _obs_alert_receiver_job }}"
 
 - name: Track receiver process
+  no_log: true
   ansible.builtin.set_fact:
     _obs_alert_states: "{{ _obs_alert_states | combine({_obs_alert_peer: {'job': _obs_alert_receiver_job.ansible_job_id}}, recursive=true) }}"
 
@@ -206,5 +211,6 @@
     _obs_result: "{{ _obs_alert_receiver_state }}"
 
 - name: Store bound receiver port
+  no_log: true
   ansible.builtin.set_fact:
     _obs_alert_states: "{{ _obs_alert_states | combine({_obs_alert_peer: {'port': (_obs_alert_receiver_state.content | b64decode | from_json).port}}, recursive=true) }}"

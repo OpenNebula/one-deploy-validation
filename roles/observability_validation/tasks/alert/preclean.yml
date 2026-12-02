@@ -1,0 +1,49 @@
+---
+- name: Detect interrupted alert transactions without changing their recovery files
+  vars:
+    cfg: "{{ observability_alert_defaults | combine(observability_alert | d({})) }}"
+  block:
+    - name: Find alert transaction directories and locks
+      ansible.builtin.find:
+        paths: "{{ item.path }}"
+        patterns: "{{ item.pattern }}"
+        file_type: directory
+      loop:
+        - {path: "{{ cfg.backup_dir }}", pattern: "odv-alert-*"}
+        - {path: "{{ cfg.alertmanager_config | dirname }}", pattern: "*.odv-lock"}
+      register: _obs_alert_dirs
+
+    - name: Detect validation markers without logging configuration contents
+      ansible.builtin.command:
+        argv: [grep, -lF, ODVValidation_, "{{ item }}"]
+      loop: "{{ [cfg.rules_file, cfg.alertmanager_config] }}"
+      register: _obs_alert_markers
+      changed_when: false
+      failed_when: false
+
+    - name: Collect paths requiring manual review
+      ansible.builtin.set_fact:
+        _obs_alert_residue: >-
+          {{ (_obs_alert_dirs.results | map(attribute='files') | flatten | map(attribute='path') | list)
+             + (_obs_alert_markers.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list) }}
+
+    - name: Include interrupted transactions in the cleanup summary
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: record_leftover.yml
+      vars:
+        leftover_type: file
+        leftover_role: observability
+        leftover_name: "{{ item }}"
+        leftover_detail: "Alert test artifacts found before validation. Check for an active run before manual recovery."
+      loop: "{{ _obs_alert_residue }}"
+
+    - name: Report interrupted alert tests in the baseline
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: record_result.yml
+      vars:
+        result_key: "Observability / {{ inventory_hostname }} / Alert transaction preflight"
+        result_value: failed
+        result_comment: "Check for an active or interrupted test: {{ _obs_alert_residue | join(', ') }}"
+      when: _obs_alert_residue | length > 0

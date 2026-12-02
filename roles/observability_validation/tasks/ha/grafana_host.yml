@@ -127,6 +127,23 @@
           ansible.builtin.set_fact:
             _obs_grafana_abort: true
 
+        - name: Block later fault injection after unconfirmed recovery
+          ansible.builtin.set_fact:
+            odv_observability_recovery_failed: true
+          delegate_to: localhost
+          delegate_facts: true
+
+        - name: Include unconfirmed service recovery in cleanup summary
+          ansible.builtin.include_role:
+            name: validation_common
+            tasks_from: record_leftover.yml
+          vars:
+            leftover_host: "{{ _obs_grafana_host }}"
+            leftover_role: observability
+            leftover_type: host_state
+            leftover_name: Grafana service recovery
+            leftover_detail: "Recovery failed at {{ ansible_failed_task.name }}."
+
         - name: Record Grafana recovery failure
           ansible.builtin.include_role:
             name: validation_common

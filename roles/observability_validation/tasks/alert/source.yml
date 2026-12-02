@@ -38,12 +38,18 @@
       ansible.builtin.set_fact:
         _obs_alert_safe: false
 
+    - name: Read the Prometheus host clock for rule expiry
+      ansible.builtin.command: date +%s
+      delegate_to: "{{ _obs_alert_source }}"
+      register: _obs_alert_clock
+      changed_when: false
+
     - name: Install the source test rule
       ansible.builtin.include_tasks: alert/write.yml
       vars:
         _obs_alert_file: rules
         _obs_alert_peer: "{{ _obs_alert_source }}"
-        _obs_alert_expression: vector(1)
+        _obs_alert_expression: "vector(time()) < {{ (_obs_alert_clock.stdout | int) + 60 + 4 * (_obs_alert_states[_obs_alert_source].cfg.wait_timeout | int) }}"
 
     - name: Wait for the source rule to fire
       ansible.builtin.include_tasks: alert/http.yml

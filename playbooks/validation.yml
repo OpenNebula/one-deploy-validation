@@ -37,6 +37,14 @@
   vars:
     _gb_pre: "{{ (gpu_benchmark_phase | d((gpu_benchmark | d({})).phase | d('post'), true)) == 'pre' }}"
   tasks:
+    - name: Check each frontend for interrupted observability alert tests
+      ansible.builtin.include_role:
+        name: observability_validation
+        tasks_from: alert/preclean.yml
+      when:
+        - not (_gb_pre | bool)
+        - (validation | d({})).run_observability | d(false) | bool
+
     - name: Pre-run sweep of previous-run leftovers
       ansible.builtin.include_role:
         name: validation_sweep
@@ -85,7 +93,7 @@
   tags: [observability]
   tasks:
     - name: Run optional VM metrics scenario once
-      ansible.builtin.import_role:
+      ansible.builtin.include_role:
         name: observability_validation
         tasks_from: vm.yml
       run_once: true
@@ -419,6 +427,7 @@
         name: vm-ha
       when:
         - validation.run_vm_ha | d(false)
+        - not (hostvars['localhost'].odv_observability_recovery_failed | d(false) | bool)
         - not (_gb_pre | bool)
         - not (hostvars[groups[frontend_group | d('frontend')][0]].host_reboot_failed | d(false) | bool)
 
@@ -431,6 +440,7 @@
     - role: fe_ha
       when:
         - validation.run_fe_ha | d(false)
+        - not (hostvars['localhost'].odv_observability_recovery_failed | d(false) | bool)
         - not (_gb_pre | bool)
 
 # Run Federation validation when variable run_federation is set to true

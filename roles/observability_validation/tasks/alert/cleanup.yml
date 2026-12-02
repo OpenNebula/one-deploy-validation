@@ -119,3 +119,17 @@
       lock: {{ _obs_alert_states[_obs_alert_peer].cfg.alertmanager_config }}.odv-lock.
       Resolve test alerts before restoring Alertmanager configuration; remove the owned lock after manual recovery.
   when: not _obs_alert_peer_clean
+
+- name: Include unconfirmed alert cleanup in the recovery summary
+  ansible.builtin.include_role:
+    name: validation_common
+    tasks_from: record_leftover.yml
+  vars:
+    leftover_type: host_state
+    leftover_host: "{{ _obs_alert_peer }}"
+    leftover_name: Alertmanager transaction
+    leftover_role: observability
+    leftover_detail: >-
+      Check routes, temporary rules and the lock at {{ _obs_alert_states[_obs_alert_peer].cfg.alertmanager_config }}.odv-lock.
+      Recovery directory: {{ _obs_alert_states[_obs_alert_peer].directory | d('not created') }}.
+  when: not _obs_alert_peer_clean

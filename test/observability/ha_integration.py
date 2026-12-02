@@ -41,19 +41,20 @@ elif phase=='ha_monitoring':
  s['counter']+=1; ha={'samples':{'sample':s['counter']}}
  ok=all(s['services'][h].get(u)=='active' for u in ['opennebula-prometheus.service','opennebula-alertmanager.service'])
  if c.get('require_progress'): ok=ok and s['counter']>c['previous_samples']['sample']
+ if s.get('fail_recovery') and ['start', h, 'opennebula.service'] in s['events']: ok=False
  if s.get('fail_outage') and s['services']['fe-0']['opennebula.service']=='inactive': ok=False
 p.write_text(json.dumps(s))
 m.exit_json(changed=False,ha=ha,results=[{'key':'test','value':'ok' if ok else 'failed','comment':'fixture'}])
 '''
 
 
-def run_case(base, fail_outage=False, fail_grafana=None, grafana_hosts=None, leader_enabled=True):
+def run_case(base, fail_outage=False, fail_grafana=None, grafana_hosts=None, leader_enabled=True, blocked=False, fail_recovery=False):
     grafana_hosts = grafana_hosts or ['fe-0', 'fe-1', 'fe-2', 'grafana-extra']
     hosts = sorted(set(['fe-0', 'fe-1', 'fe-2'] + grafana_hosts))
     units = ['opennebula.service', 'opennebula-prometheus.service', 'opennebula-alertmanager.service', 'grafana-server.service']
     state = base / 'state.json'
     state.write_text(json.dumps({'leader': 'fe-0', 'counter': 0, 'events': [],
-        'fail_outage': fail_outage, 'fail_grafana_recovery': fail_grafana,
+        'fail_outage': fail_outage, 'fail_recovery': fail_recovery, 'fail_grafana_recovery': fail_grafana,
         'services': {h: {u: 'active' for u in units} for h in hosts}}))
     bindir = base / 'bin'; bindir.mkdir()
     (bindir/'systemctl').write_text(SYSTEMCTL); (bindir/'systemctl').chmod(0o755)
@@ -88,7 +89,8 @@ m.exit_json(changed=False, status=200 if s['services'][host][unit]=='active' els
 ''')
     common=roles/'validation_common/tasks'; common.mkdir(parents=True)
     shutil.copy(ROOT/'roles/validation_common/tasks/record_result.yml', common/'record_result.yml')
-    inventory={'all': {'vars': {'ansible_connection': 'local', 'ansible_become': False, 'fixture_leader_enabled': leader_enabled,
+    shutil.copy(ROOT/'roles/validation_common/tasks/record_leftover.yml', common/'record_leftover.yml')
+    inventory={'all': {'vars': {'ansible_connection': 'local', 'ansible_become': False, 'fixture_leader_enabled': leader_enabled, 'fixture_failed_recovery': bool(fail_grafana or fail_recovery),
         'observability_ha': {'enabled':True,'vip':'192.0.2.100','retries':1,'recovery_retries':1,'delay':0},
         'observability_grafana_restart': {'enabled':True,'retries':1,'delay':0},
         'odv_observability_targets':[{'fixture':True}],
@@ -103,6 +105,9 @@ m.exit_json(changed=False, status=200 if s['services'][host][unit]=='active' els
             'odv_observability_config':{'host':h,'grafana_url':'http://127.0.0.1:1','prometheus_url':'http://127.0.0.1:9090','alertmanager_url':'http://127.0.0.1:9093','validate_certs':True,'timeout':1,'attempts':1,'delay':0},
             'odv_observability_local':{'expected_targets':[], 'results':[{'value':'ok'}]},
             'observability_auth':{'grafana':{'username':'fixture','password':'fixture'}}}
+    if blocked:
+        inventory['all']['hosts']['fe-2']['odv_observability_local']['results'] = [
+            {'key': 'Grafana readiness', 'value': 'failed', 'comment': 'HTTP 503'}]
     (base/'inventory.yml').write_text(yaml.safe_dump(inventory))
     (base/'play.yml').write_text('''- hosts: frontend
   gather_facts: false
@@ -116,6 +121,12 @@ m.exit_json(changed=False, status=200 if s['services'][host][unit]=='active' els
         name: observability_validation
         tasks_from: ha_grafana.yml
       run_once: true
+    - ansible.builtin.assert:
+        that:
+          - hostvars['localhost'].odv_observability_recovery_failed | d(false)
+          - odv_leftovers | selectattr('type', 'equalto', 'host_state') | list | length > 0
+      run_once: true
+      when: fixture_failed_recovery
     - ansible.builtin.copy:
         content: "{{ verification_result | to_json }}"
         dest: "'''+str(base/'results.json')+'''"
@@ -130,7 +141,14 @@ m.exit_json(changed=False, status=200 if s['services'][host][unit]=='active' els
         raise AssertionError(process.stdout[-12000:])
     results=json.loads((base/'results.json').read_text()); final=json.loads(state.read_text())
     assert all(v=='active' for services in final['services'].values() for v in services.values()), final
-    if fail_outage:
+    if blocked:
+        skip = next(v for k, v in results.items() if 'leader failover' in k)
+        assert skip.startswith('skipped') and 'fe-2: Grafana readiness' in skip, results
+        assert not any(e[0] == 'stop' and e[2] == 'opennebula.service' for e in final['events']), final
+    elif fail_recovery:
+        assert results['Observability / fe-0 / Prometheus and Alertmanager recovery'] == 'failed', results
+        assert not any(e[0] == 'stop' and e[2] == 'grafana-server.service' for e in final['events']), final
+    elif fail_outage:
         assert any('failover' in k and v=='failed' for k,v in results.items()), results
         assert any('Alertmanager recovery' in k and v=='ok' for k,v in results.items()), results
         assert not any(e[0]=='stop' and e[2]=='grafana-server.service' for e in final['events']), final
@@ -152,6 +170,8 @@ if __name__=='__main__':
     for name, kwargs in [('success',{}), ('outage_failure',{'fail_outage':True}),
                          ('grafana_failure',{'fail_grafana':'fe-0'}),
                          ('single_grafana',{'grafana_hosts':['grafana-extra']}),
+                         ('recovery_failure',{'fail_recovery':True}),
+                         ('blocked',{'blocked':True, 'grafana_hosts':['grafana-extra']}),
                          ('grafana_only',{'grafana_hosts':['grafana-extra'], 'leader_enabled':False})]:
         case=directory/name; case.mkdir()
         run_case(case,**kwargs)

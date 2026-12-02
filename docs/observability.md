@@ -98,7 +98,8 @@ the role does not automatically select exporters by version or detect OVS.
 | `ovs` | 9475 | `ovs_exporter` | Optional; no resource metrics required by default |
 
 Frontend set: `[node, opennebula, mysql]`.
-Node set: `[node, libvirt, lvm]`.
+The MySQL exporter requires MariaDB and OpenNebula 7.2.1 or later.
+Node set: `[node, libvirt]`. Add `lvm` when the LVM exporter is deployed.
 Set `observability.additional_exporters: [smartctl]` when SMART monitoring has been deployed on KVM hosts.
 SMART/OVS are excluded from direct checks and expected targets on frontend-only
 hosts by default; on KVM nodes they are included when selected.
@@ -209,6 +210,11 @@ subsequent sources are skipped and recovery files/isolated routes are retained a
 needed. Externally edited configuration is not overwritten. The log records backup
 paths and manual recovery instructions; the report identifies failed hosts.
 
+Each test rule stops firing after a fixed deadline calculated on the source frontend.
+On the next observability run, preclean reports leftover locks, backup directories and
+validation markers in the configured rules and routes. Check for an active run before
+restoring files.
+
 The lock is `<alertmanager_config>.odv-lock`. After an interrupted run, inspect the
 retained `odv-alert-*` directory under `backup_dir`: restore source rules and reload
 Prometheus, confirm test alerts are resolved, then restore Alertmanager configuration
@@ -277,8 +283,9 @@ Results are combined across hosts; PASS shows `ok`, failure notes identify faile
 and warnings include reasons. Detailed findings remain in Ansible output.
 
 Execution & Cleanup Summary includes Observability. Temporary VMs appear in
-the normal manifest/sweep tables; alert recovery is handled separately as described
-above. Successfully removed resources are excluded from
+the normal manifest/sweep tables. Unconfirmed alert cleanup and service recovery
+appear as leftovers. An unconfirmed leader or Grafana recovery also blocks the
+subsequent FE HA and VM HA fault-injection plays. Successfully removed resources are excluded from
 the final LEFTOVER list even if an earlier cleanup attempt failed; the original
 failed check remains as history. The full suite's exit behavior is unchanged:
 `failed=0` in PLAY RECAP does not mean every validation passed when rescue handled

@@ -69,6 +69,9 @@ class Handler(BaseHTTPRequestHandler):
                         'health': 'up', 'lastError': '',
                         'lastScrape': datetime.datetime.now(datetime.timezone.utc).isoformat()}
                        for name, spec in EXPORTERS.items() if not (self.broken and name == 'lvm')]
+            node = next(t for t in targets if t['labels']['job'] == 'node_exporter')
+            node['labels']['role'] = 'frontend'
+            targets.append(dict(node, labels=dict(node['labels'], role='node')))
             data = {'status': 'success', 'data': {'activeTargets': targets}}
         elif path == '/api/v1/rules':
             data = {'status': 'success', 'data': {'groups': [{'rules': [{'type': 'alerting', 'name': 'FixtureAlert', 'health': 'ok', 'lastError': ''}]}]}}
@@ -109,7 +112,7 @@ def main():
                             'ansible_python_interpreter': sys.executable, 'one_version': '7.4.1',
                             'observability_ha': {'alertmanager_port': server.server_port},
                             'observability': {
-                                'attempts': 1, 'prometheus_url': base, 'grafana_url': base,
+                                'additional_exporters': ['lvm'], 'attempts': 1, 'prometheus_url': base, 'grafana_url': base,
                                 'alertmanager_url': base, 'require_grafana_auth': True,
                                 'exporters': {name: {'url': base + '/metrics/' + name,
                                                       'port': server.server_address[1]} for name in EXPORTERS}}},

@@ -49,7 +49,6 @@ observability:
   #   node:
   #   - node
   #   - libvirt
-  #   - lvm
   # additional_exporters: []
   # exporters:
   #   node:

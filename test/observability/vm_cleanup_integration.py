@@ -74,13 +74,32 @@ def run(case):
         play = [dict(hosts='localhost', connection='local', gather_facts=False, vars=variables, tasks=[
             {'include_role': {'name': 'observability_validation', 'tasks_from': 'vm.yml'}},
             {'copy': {'dest': str(work / 'result.json'), 'content': '{{ {"manifest": odv_manifest | d([]), "results": verification_result | d({}), "leftovers": odv_leftovers | d([])} | to_json }}'}}])]
+        inventory = 'localhost,'
+        if case == 'success':
+            # Exercise the production run_once boundary with a pre-existing peer failure.
+            suite = yaml.safe_load((ROOT / 'playbooks/validation.yml').read_text())
+            vm_play = next(p for p in suite if p.get('name') == 'Create a test VM and validate its metrics')
+            vm_play['vars'] = dict(variables, validation={'run_observability': True},
+                                   observability_vm={'enabled': True, 'template_id': 0})
+            inventory = str(work / 'inventory.yml')
+            (work / 'inventory.yml').write_text(yaml.safe_dump({
+                'frontend': {'vars': {'ansible_connection': 'local'}, 'hosts': {'fe1': {}, 'fe2': {}}}}))
+            seed = {'hosts': 'fe2', 'gather_facts': False, 'tasks': [{'set_fact': {
+                'verification_result': {'Grafana readiness': 'failed'},
+                'verification_comments': {'Grafana readiness': 'HTTP 503'}}}]}
+            check = {'hosts': 'fe2', 'gather_facts': False, 'tasks': [{'assert': {'that': [
+                "verification_result['Grafana readiness'] == 'failed'",
+                "verification_comments['Grafana readiness'] == 'HTTP 503'"]}}]}
+            play = [seed, vm_play, check, dict(play[0], hosts='fe1', tasks=play[0]['tasks'][1:])]
         (work / 'play.yml').write_text(yaml.safe_dump(play))
         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(roles), ANSIBLE_LOCAL_TEMP=str(work / 'ansible-tmp'))
-        proc = subprocess.run([sys.executable, '-m', 'ansible.cli.playbook', '-i', 'localhost,',
+        proc = subprocess.run([sys.executable, '-m', 'ansible.cli.playbook', '-i', inventory,
                                '-e', 'ansible_python_interpreter=' + sys.executable, str(work / 'play.yml')],
                               cwd=work, env=env, capture_output=True, text=True)
         if case == 'existing_rejected':
-            assert proc.returncode != 0
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            result = json.loads((work / 'result.json').read_text())
+            assert 'failed' in result['results'].values(), result
             assert not (work / 'state.json').exists()
             assert not (work / 'manifest.json').exists()
             print('PASS', case)

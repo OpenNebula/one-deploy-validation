@@ -8,6 +8,7 @@ import base64
 import datetime
 import json
 import math
+import os
 import re
 import socket
 import ssl
@@ -128,6 +129,7 @@ class Probe:
         # Findings can contain remote metric names or dashboard metadata.
         # Scrub only their diagnostic text; check IDs and target names are public.
         self.secrets = set()
+        self.passwords = set()
         for header in self.auth.values():
             scheme, _, value = header.partition(' ')
             if value:
@@ -136,7 +138,7 @@ class Probe:
                 pair = base64.b64decode(value).decode()
                 password = pair.partition(':')[2]
                 if password:
-                    self.secrets.add(password)
+                    self.passwords.add(password)
         self.results = []
         self.expected = []
         self.ha_data = {}
@@ -148,6 +150,8 @@ class Probe:
     def record(self, check, ok, detail='', skipped=False):
         for secret in sorted(self.secrets, key=len, reverse=True):
             detail = detail.replace(secret, '[redacted]')
+        for password in self.passwords:
+            detail = re.sub(r'(?<!\w)' + re.escape(password) + r'(?!\w)', '[redacted]', detail)
         self.results.append({'key': 'Observability / %s / %s' % (self.c['host'], check),
                              'value': ('skipped — ' + detail) if skipped else ('ok' if ok else 'failed'),
                              'comment': '' if skipped else detail[:800]})
@@ -158,7 +162,7 @@ class Probe:
         headers = {'Accept': 'application/json' if as_json else 'text/plain'}
         if auth:
             headers['Authorization'] = auth
-        opener = urllib.request.build_opener(NoRedirect(), urllib.request.HTTPSHandler(context=self.context))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=self.context))
         attempts = max(1, min(int(self.c.get('attempts', 3) if attempts is None else attempts), 10))
         for attempt in range(attempts):
             try:
@@ -171,8 +175,21 @@ class Probe:
             except (OSError, ValueError, urllib.error.URLError) as exc:
                 if attempt + 1 == attempts:
                     # Never expose remote bodies, URLs with secrets, or auth headers.
-                    raise ValueError('HTTP request failed (%s%s)' % (
-                        type(exc).__name__, ': %s' % exc.code if isinstance(exc, urllib.error.HTTPError) else '')) from None
+                    if isinstance(exc, urllib.error.HTTPError):
+                        reason = f'HTTP {exc.code}'
+                    else:
+                        cause = getattr(exc, 'reason', exc)
+                        if isinstance(cause, TimeoutError):
+                            reason = 'connection timed out'
+                        elif isinstance(cause, ssl.SSLError):
+                            reason = 'TLS handshake failed'
+                        elif isinstance(cause, socket.gaierror):
+                            reason = 'hostname resolution failed'
+                        elif isinstance(cause, OSError) and cause.errno and cause.errno > 0:
+                            reason = os.strerror(cause.errno)
+                        else:
+                            reason = type(cause).__name__
+                    raise ValueError(f'HTTP request failed ({reason})') from None
                 time.sleep(self.c.get('delay', 2))
 
     def check(self, name, function):
@@ -240,10 +257,10 @@ class Probe:
         for name in names:
             conf = self.exporter_config(name)
             # Construct expectations BEFORE probing; failed exporters must not disappear.
-            scrape = name not in ('smartctl', 'ovs') or 'node' in roles
+            scrape = name not in ('smartctl', 'ovs', 'lvm') or 'node' in roles
             scrape = conf.get('scrape', scrape)
             if scrape:
-                self.expected.append(dict(conf, host=self.c['host'], aliases=self.aliases))
+                self.expected.append(dict(conf, host=self.c['host'], aliases=self.aliases, roles=roles))
                 self.check(name + ' exporter', lambda conf=conf: self.exporter(conf))
         if 'grafana' in roles:
             self.check('Grafana', self.grafana)
@@ -273,20 +290,43 @@ class Probe:
     def query(self, expression):
         return self.prom_get('/api/v1/query?' + urllib.parse.urlencode({'query': expression}))
 
+    def matching_targets(self, expected, targets):
+        matches = [t for t in targets if self.match_target(t, expected)]
+        if expected['name'] == 'node' and {'frontend', 'node'} <= set(expected.get('roles', [])):
+            roles = [t.get('labels', {}).get('role') for t in matches]
+            if len(matches) == 2 and set(roles) == {'frontend', 'node'}:
+                return matches
+            raise ValueError(f"Expected frontend and node targets, found roles {roles}")
+        if len(matches) != 1:
+            raise ValueError('Expected exactly one target, found %d' % len(matches))
+        return matches
+
+    @staticmethod
+    def target_selector(target):
+        labels = target['labels']
+        return '{' + ','.join('%s=%s' % (key, json.dumps(labels[key]))
+                              for key in (('job', 'instance', 'role') if 'role' in labels else ('job', 'instance'))) + '}'
+
     def target(self, expected, targets):
         name = '%s / %s target' % (expected['host'], expected['name'])
-        matches = [t for t in targets if self.match_target(t, expected)]
-        if len(matches) != 1:
-            self.record(name, False, 'Expected exactly one target, found %d' % len(matches))
+        problems = []
+        try:
+            matches = self.matching_targets(expected, targets)
+        except ValueError as exc:
+            self.record(name, False, str(exc))
             return
-        target = matches[0]
+        for target in matches:
+            for reason in self.target_problems(expected, target):
+                role = target['labels'].get('role')
+                problems.append(f'{role}: {reason}' if role else reason)
+        self.record(name, not problems, '; '.join(problems) or 'UP; required metrics fresh')
+
+    def target_problems(self, expected, target):
         problems = []
         if not fresh_target(target, self.c.get('max_sample_age', 120)):
             problems.append('scrape health=%s; age=%s; error=%s' % (
                 target.get('health'), target.get('lastScrape'), bool(target.get('lastError'))))
-        labels = target.get('labels', {})
-        selector = '{' + ','.join('%s=%s' % (key, json.dumps(labels[key])) for key in ('job', 'instance')) + '}'
-        checked = []
+        selector = self.target_selector(target)
         for metric in ['up'] + expected['metrics']:
             readings = vector_values(self.query(metric + selector))
             health = metric in ('up', 'mysql_up', 'opennebula_libvirt_daemon_up')
@@ -295,9 +335,7 @@ class Probe:
             ages = vector_values(self.query('time() - timestamp(' + metric + selector + ')'))
             if not ages or not all(-30 <= v <= self.c.get('max_sample_age', 120) for v in ages):
                 problems.append('%s stale' % metric)
-            checked.append(metric)
-        self.record(name, not problems,
-                    ('; '.join(problems) if problems else 'UP; fresh metrics=' + ','.join(checked)))
+        return problems
 
     def prometheus(self):
         self.check('Prometheus loaded configuration', self.reload_status)
@@ -474,7 +512,10 @@ class Probe:
             raise ValueError('VM %s: cannot read OpenNebula VM information' % vm_id)
         vm = json.loads(body)['VM']
         if str(vm['ID']) != vm_id or str(vm['STATE']) != '3' or str(vm['LCM_STATE']) != '3':
-            raise ValueError('VM %s: waiting for RUNNING' % vm_id)
+            lcm = str(vm['LCM_STATE'])
+            phase = {'1': 'PROLOG', '2': 'BOOT', '3': 'RUNNING'}.get(lcm)
+            state = f"STATE={vm['STATE']}, LCM_STATE={lcm}"
+            raise ValueError(f"VM {vm_id}: waiting for RUNNING ({state}{' ' + phase if phase else ''})")
         history = vm['HISTORY_RECORDS']['HISTORY']
         history = history if isinstance(history, list) else [history]
         host_id = str(max(history, key=lambda h: int(h['SEQ']))['HID'])
@@ -520,22 +561,19 @@ class Probe:
         for target in self.c['expected_targets']:
             if target['name'] == 'opennebula' and target['host'] != self.c['host']:
                 continue
-            matches = [t for t in targets if self.match_target(t, target)]
-            if len(matches) != 1:
-                raise ValueError('Cannot identify HA metric target ' + target['host'] + '/' + target['name'])
-            labels = matches[0]['labels']
-            selector = '{' + ','.join('%s=%s' % (k, json.dumps(labels[k])) for k in ('job', 'instance')) + '}'
-            for metric in ['up'] + target['metrics']:
-                response = self.query('timestamp(' + metric + selector + ')')
-                values = vector_values(response)
-                if not values or not all(math.isfinite(v) for v in values):
-                    raise ValueError('Missing sample timestamps: ' + metric + selector)
-                for sample in response['data']['result']:
-                    key = metric + ':' + json.dumps(sample['metric'], sort_keys=True)
-                    stamp = float(sample['value'][1])
-                    self.ha_data['samples'][key] = stamp
-                    if self.c.get('require_progress') and (key not in previous or stamp <= previous[key]):
-                        raise ValueError('Metric samples have not advanced: ' + key)
+            for matched in self.matching_targets(target, targets):
+                selector = self.target_selector(matched)
+                for metric in ['up'] + target['metrics']:
+                    response = self.query('timestamp(' + metric + selector + ')')
+                    values = vector_values(response)
+                    if not values or not all(math.isfinite(v) for v in values):
+                        raise ValueError('Missing sample timestamps: ' + metric + selector)
+                    for sample in response['data']['result']:
+                        key = metric + ':' + json.dumps(sample['metric'], sort_keys=True)
+                        stamp = float(sample['value'][1])
+                        self.ha_data['samples'][key] = stamp
+                        if self.c.get('require_progress') and (key not in previous or stamp <= previous[key]):
+                            raise ValueError('Metric samples have not advanced: ' + key)
         if self.c.get('require_progress') and set(previous) != set(self.ha_data['samples']):
             raise ValueError('Metric series changed during HA test; cannot confirm continuity')
         status = self.get(self.c['alertmanager_url'].rstrip('/') + '/api/v2/status', self.auth.get('alertmanager'))

@@ -23,7 +23,7 @@ p = root / host
 content = json.loads((p / (service + '.json')).read_text())
 if os.environ.get('ODV_ALERT_CASE') == 'route_failure' and host == 'fe-1' and service == 'alertmanager' and 'ODVValidation_' in json.dumps(content):
     sys.exit(1)
-if service == 'rules' and any(r.get('expr') == 'vector(1)' and r.get('alert', '').startswith('ODVValidation_') for g in content['groups'] for r in g['rules']):
+if service == 'rules' and any(str(r.get('expr')).startswith('vector(time()) < ') and r.get('alert', '').startswith('ODVValidation_') for g in content['groups'] for r in g['rules']):
     for peer in root.glob('fe-*'):
         assert 'ODVValidation_' in (peer / 'alertmanager.loaded').read_text(), 'Source fired before every route was loaded'
 (p / (service + '.candidate')).write_text(json.dumps(content))
@@ -47,7 +47,7 @@ def run_case(case):
             rules = json.loads((work / host / 'rules.loaded').read_text())
             for group in rules['groups']:
                 for rule in group['rules']:
-                    if rule.get('expr') == 'vector(1)' and 'alert' in rule:
+                    if str(rule.get('expr')).startswith('vector(time()) < ') and 'alert' in rule:
                         alerts.append({'labels': dict(rule['labels'], alertname=rule['alert']), 'state': 'firing'})
         return alerts
 
@@ -112,7 +112,7 @@ def run_case(case):
             directory.mkdir()
             configs = {
                 'rules': {'groups': [{'name': 'ordinary', 'rules': [{'record': 'original', 'expr': 'vector(2)'}]}]},
-                'alertmanager': {'route': {'receiver': 'ordinary'}, 'receivers': [{'name': 'ordinary'}]},
+                'alertmanager': {'global': {'smtp_auth_password': 'fixture-private-marker'}, 'route': {'receiver': 'ordinary'}, 'receivers': [{'name': 'ordinary'}]},
                 'prometheus': {'rule_files': [str(directory / 'rules.json')]},
             }
             for name, config in configs.items():
@@ -151,6 +151,11 @@ class Connection(ConnectionBase):
         pass
 ''')
             hostvars['fe-1']['ansible_connection'] = 'fixture_unreachable'
+        if case == 'interrupted':
+            peer = work / 'fe-1'
+            (peer / 'alertmanager.json.odv-lock').mkdir()
+            (peer / 'odv-alert-interrupted').mkdir()
+            (peer / 'rules.json').write_text('ODVValidation_interrupted')
         if case == 'locked':
             (work / 'fe-1' / 'alertmanager.json.odv-lock').mkdir()
         inventory = {'all': {'vars': {'ansible_connection': 'local', 'ansible_python_interpreter': sys.executable,
@@ -158,16 +163,29 @@ class Connection(ConnectionBase):
                              'children': {'frontend': {'hosts': hostvars}}}}
         source = yaml.safe_load((ROOT / 'playbooks/validation.yml').read_text())
         play = next(p for p in source if p.get('name') == 'Validate the complete alert delivery pipeline')
+        if case == 'interrupted':
+            play = dict(hosts='frontend', gather_facts=False, tasks=[
+                {'include_role': {'name': 'observability_validation', 'tasks_from': 'alert/preclean.yml'}}])
         play['environment'] = {'PATH': str(bindir) + ':' + os.environ['PATH'], 'ODV_ALERT_FIXTURE': str(work), 'ODV_ALERT_CASE': case}
         collect = {'hosts': 'localhost', 'connection': 'local', 'gather_facts': False, 'tasks': [
             {'copy': {'dest': str(work / 'results.json'), 'content': '{{ hostvars[groups.frontend[0]].verification_result | to_json }}'}}]}
+        if case == 'interrupted':
+            collect['tasks'] = [{'assert': {'that': [
+                "hostvars['fe-1'].odv_leftovers | length == 3",
+                "hostvars['fe-1'].verification_result.values() | list == ['failed']",
+                "hostvars['fe-0']._obs_alert_residue | length == 0"]}}]
         (work / 'inventory.yml').write_text(yaml.safe_dump(inventory))
         (work / 'play.yml').write_text(yaml.safe_dump([play, collect]))
         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(ROOT / 'roles'), ANSIBLE_STDOUT_CALLBACK='default')
-        result = subprocess.run([sys.executable, '-m', 'ansible.cli.playbook', '-i', str(work/'inventory.yml'), str(work/'play.yml')],
+        result = subprocess.run([sys.executable, '-m', 'ansible.cli.playbook', '-vv', '-i', str(work/'inventory.yml'), str(work/'play.yml')],
                                 cwd=work, env=env, capture_output=True, text=True, timeout=600)
         (work / 'ansible.log').write_text(result.stdout + result.stderr)
         assert result.returncode == 0, str(work / 'ansible.log') + '\n' + result.stdout[-4000:]
+        assert 'fixture-private-marker' not in result.stdout + result.stderr, str(work)
+        if case == 'interrupted':
+            assert (work / 'fe-1' / 'odv-alert-interrupted').is_dir()
+            print('interrupted: PASS', flush=True)
+            return
         results = json.loads((work / 'results.json').read_text())
         for host in hosts:
             if case == 'disabled_first' and host == 'fe-0':
@@ -198,5 +216,5 @@ class Connection(ConnectionBase):
 
 
 if __name__ == '__main__':
-    for case in sys.argv[1:] or ['sa', 'ha', 'missing_webhook', 'route_failure', 'unknown_target', 'external_edit', 'locked', 'unreachable', 'disabled_first']:
+    for case in sys.argv[1:] or ['sa', 'ha', 'missing_webhook', 'route_failure', 'unknown_target', 'external_edit', 'locked', 'unreachable', 'disabled_first', 'interrupted']:
         run_case(case)

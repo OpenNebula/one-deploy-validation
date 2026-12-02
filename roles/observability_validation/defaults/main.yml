@@ -16,7 +16,8 @@ observability_defaults:
   dashboards: [OpenNebula, Hosts, Virtual Machine]
   expected_exporters:
     frontend: [node, opennebula, mysql]
-    node: [node, libvirt, lvm]
+    # one-deploy enables mysql on MariaDB frontends with OpenNebula >= 7.2.1.
+    node: [node, libvirt]
   additional_exporters: []
   exporters:
     node:

@@ -26,6 +26,10 @@
           - hostvars[item].odv_observability_local.results is defined
           - hostvars[item].odv_observability_local.expected_targets is defined
           - hostvars[item].odv_observability_local.results | rejectattr('value', 'equalto', 'ok') | list | length == 0
+        fail_msg: >-
+          {{ item }}: {{ (hostvars[item].odv_observability_local.results | d([])
+                           | rejectattr('value', 'equalto', 'ok') | map(attribute='key') | join(', '))
+                         or 'local probe or target list missing' }}
       loop: "{{ (_obs_ha_hosts + _obs_node_hosts) | unique }}"
 
     - name: Resolve service names and expected topology
@@ -176,7 +180,12 @@
   rescue:
     - name: Stop further fault injection after failure
       ansible.builtin.set_fact:
-        _obs_ha_abort: true
+        _obs_ha_abort: "{{ _obs_ha_mutated }}"
+        _obs_ha_failure: >-
+          {{ ansible_failed_task.name }}:
+          {% for failure in ansible_failed_result.results | d([]) if failure.failed | d(false) %}
+          {{ failure.msg | d(failure.item | d('probe failed'), true) }} {{ failure.stdout | d('') }}
+          {% else %}{{ ansible_failed_result.msg | d('probe failed') }}{% endfor %}
 
     - name: Record monitoring failover failure
       ansible.builtin.include_role:
@@ -184,8 +193,8 @@
         tasks_from: record_result.yml
       vars:
         result_key: "Observability / {{ _obs_ha_original | default(inventory_hostname, true) }} / Prometheus and Alertmanager leader failover"
-        result_value: failed
-        result_comment: "Failed stage: {{ ansible_failed_task.name | d('HA preflight or probe') }}. See task output for probe details."
+        result_value: "{{ 'failed' if _obs_ha_mutated else 'skipped — ' ~ (_obs_ha_failure | trim) }}"
+        result_comment: "{{ _obs_ha_failure | trim }}"
 
   always:
     - name: Restore original frontend when any stop was attempted
@@ -259,6 +268,23 @@
             - name: Prevent subsequent disruptive tests
               ansible.builtin.set_fact:
                 _obs_ha_abort: true
+
+            - name: Block later fault injection after unconfirmed recovery
+              ansible.builtin.set_fact:
+                odv_observability_recovery_failed: true
+              delegate_to: localhost
+              delegate_facts: true
+
+            - name: Include unconfirmed service recovery in cleanup summary
+              ansible.builtin.include_role:
+                name: validation_common
+                tasks_from: record_leftover.yml
+              vars:
+                leftover_host: "{{ _obs_ha_original }}"
+                leftover_role: observability
+                leftover_type: host_state
+                leftover_name: leader services, RAFT and monitoring recovery
+                leftover_detail: "Recovery failed at {{ ansible_failed_task.name }}."
 
             - name: Record recovery failure
               ansible.builtin.include_role:

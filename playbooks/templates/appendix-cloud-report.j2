@@ -121,6 +121,7 @@
 {% macro badge(status) -%}
   {%- if status == 'pass' -%}<span class="badge bp">PASS</span>
   {%- elif status == 'fail' -%}<span class="badge bf">FAIL</span>
+  {%- elif status == 'skip' -%}<span class="badge bw">SKIP</span>
   {%- elif status == 'warn' -%}<span class="badge bw">WARN</span>
   {%- else -%}<span class="badge bi">INFO</span>
   {%- endif -%}
@@ -265,7 +266,8 @@
       {%- set monitoring = k.startswith('Observability / ') %}
       {%- set raw_comment = (verification_comments | default({})).get(k, '') if not monitoring or v != 'ok' else '' %}
       {%- set comment_text = (raw_comment | to_nice_json(indent=2)) if raw_comment is mapping or (raw_comment is sequence and raw_comment is not string) else (raw_comment | string | trim) %}
-      {%- set status = status_from(v, '' if monitoring else comment_text) | trim %}
+      {%- set skipped_failover = monitoring and k.endswith(' / Prometheus and Alertmanager leader failover') and v.startswith('skipped') %}
+      {%- set status = 'skip' if skipped_failover else status_from(v, '' if monitoring else comment_text) | trim %}
       <tr><td class="status-cell">{{ badge(status) }}</td><td><div class="cn">{{ (monitoring_labels | default({})).get(k, k[16:]) if monitoring else k }}</div>{% if not monitoring or v == 'ok' %}{{ render_special_value(k, v) }}{% endif %}{% if comment_text != '' %}<div class="comment"><span class="comment-lbl">NOTE</span>{{ (comment_text | e) if monitoring else render_comment(raw_comment) }}</div>{% endif %}</td></tr>
       {%- endfor %}
     </tbody></table>
@@ -351,7 +353,7 @@
   {% set kl = k | lower %}
   {% if kl.startswith('observability / ') %}
     {# Observability has already been grouped by inventory role before rendering. #}
-  {% if kl.startswith('storage validation') %}{% set _ = ns.storage.append((k, v)) %}
+  {% elif kl.startswith('storage validation') %}{% set _ = ns.storage.append((k, v)) %}
   {% elif 'oneflow' in kl %}{% set _ = ns.oneflow.append((k, v)) %}
   {% elif 'ldap' in kl or 'rpc2' in kl %}{% set _ = ns.ldap.append((k, v)) %}
   {% elif 'reboot' in kl or 'node re-monitoring' in kl %}{% set _ = ns.host_reboot.append((k, v)) %}

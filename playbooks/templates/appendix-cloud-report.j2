@@ -109,9 +109,12 @@
 {% macro status_from(value, comment='') -%}
   {%- set text = ((value | string) ~ ' ' ~ (comment | default('') | string)) | lower -%}
   {%- set outcome = value | string | trim | lower -%}
+  {# Explicit outcomes are authoritative; diagnostic comments
+     must not override a recorded validation result. #}
   {%- if outcome == 'info' -%}info
-  {%- elif outcome in ['warn', 'warning'] -%}warn
-  {%- elif outcome == 'ok' -%}pass
+  {%- elif outcome == 'warn' or outcome.startswith('warning') -%}warn
+  {%- elif outcome == 'ok' or outcome.startswith('ok -') -%}pass
+  {%- elif outcome.startswith('failed') or outcome.startswith('error') -%}fail
   {%- elif outcome.startswith('skipped') and 'disabled' in outcome -%}info
   {%- elif outcome.startswith('skipped') -%}warn
   {%- elif outcome == 'degraded' -%}warn

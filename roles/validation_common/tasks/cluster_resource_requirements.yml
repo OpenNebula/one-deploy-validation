@@ -1,0 +1,43 @@
+---
+# Keep the defaults and tag names aligned with playbooks/validation.yml.
+# OneFlow, VM HA and active NUMA checks need images but do not consume the
+# generic IP-enabled primary VNet (active NUMA selects its own DPDK VNet).
+- name: Identify selected tests that need cluster resources
+  ansible.builtin.set_fact:
+    _odv_selected_resource_tests: >-
+      {%- set selected = [] -%}
+      {%- for test in _odv_resource_tests -%}
+        {%- if (test.enabled | bool)
+              and ('all' in _odv_resource_run_tags or 'tagged' in _odv_resource_run_tags
+                   or test.tag in _odv_resource_run_tags)
+              and 'all' not in _odv_resource_skip_tags
+              and 'tagged' not in _odv_resource_skip_tags
+              and test.tag not in _odv_resource_skip_tags -%}
+          {%- set _ = selected.append(test.tag) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ selected }}
+  vars:
+    _odv_resource_run_tags: "{{ ansible_run_tags | d(['all']) }}"
+    _odv_resource_skip_tags: "{{ ansible_skip_tags | d([]) }}"
+    _odv_resource_tests:
+      - {tag: test_vm, enabled: "{{ validation.run_test_vm | d(true) }}"}
+      - {tag: storage_validation, enabled: "{{ validation.run_storage_validation | d(false) }}"}
+      - {tag: storage_benchmark, enabled: "{{ validation.run_storage_benchmark | d(true) }}"}
+      - {tag: network_validation, enabled: "{{ validation.networks_verification | d(true) }}"}
+      - {tag: conn_matrix, enabled: "{{ validation.run_conn_matrix | d(false) }}"}
+      - {tag: vm_lifecycle, enabled: "{{ validation.run_vm_lifecycle | d(false) }}"}
+      - {tag: gpu_benchmark, enabled: "{{ validation.run_gpu_benchmark | d(false) }}"}
+      - {tag: one_flow, enabled: "{{ validation.run_one_flow | d(false) }}"}
+      - {tag: vm_ha, enabled: "{{ validation.run_vm_ha | d(false) }}"}
+      - tag: vm_vnic_numa_validation
+        enabled: "{{ (validation.run_vm_vnic_numa_validation | d(false) | bool) and ((validation.vm_vnic_numa | d({})).create_test_vms | d(false) | bool) }}"
+
+- name: Set cluster datastore and primary VNet requirements
+  ansible.builtin.set_fact:
+    _odv_requires_image_ds: "{{ _odv_selected_resource_tests | length > 0 }}"
+    _odv_requires_vnet: >-
+      {{ _odv_selected_resource_tests
+         | intersect(['test_vm', 'storage_validation', 'storage_benchmark',
+                      'network_validation', 'conn_matrix', 'vm_lifecycle',
+                      'gpu_benchmark']) | length > 0 }}

@@ -13,21 +13,19 @@
     _cpu_pmd_expected_isolcpus: ""
     _cpu_pmd_inventory_ovs_set: >-
       {{
-        cpu_isolation_pmd_inventory_ovs_set_override
-        if cpu_isolation_pmd_inventory_ovs_set_override is not none
-        else (
-          (hostvars[inventory_hostname].ovs | d({})).set
-          | d([], true)
-        )
+        (
+          cpu_isolation_pmd_inventory_ovs_set_override
+          if cpu_isolation_pmd_inventory_ovs_set_override is not none
+          else (hostvars[inventory_hostname].ovs | d({}, true)).set
+        ) | d([], true)
       }}
     _cpu_pmd_inventory_kernel_params: >-
       {{
-        cpu_isolation_pmd_inventory_kernel_params_override
-        if cpu_isolation_pmd_inventory_kernel_params_override is not none
-        else (
-          hostvars[inventory_hostname].kernel_params
-          | d([])
-        )
+        (
+          cpu_isolation_pmd_inventory_kernel_params_override
+          if cpu_isolation_pmd_inventory_kernel_params_override is not none
+          else hostvars[inventory_hostname].kernel_params
+        ) | d([], true)
       }}
 
 - name: Derive expected PMD mask from deployment inventory

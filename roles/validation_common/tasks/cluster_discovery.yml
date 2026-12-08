@@ -15,11 +15,12 @@
     _clusters_raw: []
     one_clusters: []
     host_id_to_cluster: {}
-    # A host reboot needs cluster membership, but no datastore or vnet.
-    # Other tagged or full-suite runs keep the normal resource checks.
-    _odv_host_reboot_only: >-
-      {{ 'host_reboot' in (ansible_run_tags | d([]))
-         and ((ansible_run_tags | d([])) | difference(['host_reboot']) | length == 0) }}
+
+# Only require resources consumed by enabled tests selected for this run.
+# Host-only and read-only VM inspection still discover cluster membership,
+# but must not depend on a usable guest network or image datastore.
+- name: Resolve resource requirements for selected validation tests
+  ansible.builtin.include_tasks: cluster_resource_requirements.yml
 
 - name: Get cluster pool
   ansible.builtin.shell: onecluster list -j
@@ -185,11 +186,11 @@
         {{ item.vnet_override if item.vnet_override
            else (_sb_vnet if _sb_vnet in item.vnet_names_eligible else _primary_vnet) }}
 
-- name: Assert every validated cluster has an image datastore and a usable vnet
+- name: Assert every validated cluster has the required resources
   ansible.builtin.assert:
     that:
-      - item.image_ds_id | string | length > 0
-      - item.vnet_name | string | length > 0
+      - not (_odv_requires_image_ds | bool) or item.image_ds_id | string | length > 0
+      - not (_odv_requires_vnet | bool) or item.vnet_name | string | length > 0
     fail_msg: >-
       Cluster '{{ item.name }}' cannot be validated:
       image datastore='{{ item.image_ds_id }}', primary vnet='{{ item.vnet_name }}'.
@@ -202,7 +203,7 @@
   loop: "{{ one_clusters }}"
   loop_control:
     label: "{{ item.name }}"
-  when: not (_odv_host_reboot_only | bool)
+  when: (_odv_requires_image_ds | bool) or (_odv_requires_vnet | bool)
 
 # The resolved vnet must either already exist in the cluster, or be the test
 # vnet that the test_vm role will create later in this run.
@@ -222,7 +223,7 @@
   loop: "{{ one_clusters }}"
   loop_control:
     label: "{{ item.name }}"
-  when: not (_odv_host_reboot_only | bool)
+  when: _odv_requires_vnet | bool
 
 - name: Build host-to-cluster map
   ansible.builtin.set_fact:

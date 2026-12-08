@@ -330,20 +330,21 @@
         result_comment: "after stopping oned on {{ initial_leader }}, VIP {{ one_vip }}:2633 not reachable within {{ fe_ha_vip_timeout }}s from: {{ fe_ha_vip_failed_migrated | join(', ') }}"
       when: fe_ha_vip_failed_migrated | length > 0
 
-    # Query a frontend that is NOT the stopped leader (its local oned is down).
-    - name: "FE HA: query the new zone leader from a surviving FE"
-      ansible.builtin.shell:
-        cmd: onezone show "{{ fe_ha_zone_name }}" -j | jq -r '.ZONE.SERVER_POOL.SERVER | .[] | select(.STATE == "3") | .NAME'
-      register: migrated_leader_cmd
+    - name: "FE HA: validate RAFT service placement after leader failover"
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: check_raft_services.yml
       vars:
-        fe_ha_survivors: "{{ groups[frontend_group | d('frontend')] | difference([initial_leader]) }}"
-      delegate_to: "{{ fe_ha_survivors | first | d(groups[frontend_group | d('frontend')][0]) }}"
-      run_once: true
-      changed_when: false
+        raft_check_label: "RAFT service placement after leader failover"
+        raft_check_zone: "{{ fe_ha_zone_name }}"
+        raft_check_stopped: "{{ initial_leader }}"
+      when: inventory_hostname == groups[frontend_group | d('frontend')][0]
 
     - name: "FE HA: set the new leader node"
       ansible.builtin.set_fact:
-        migrated_leader: "{{ migrated_leader_cmd.stdout | trim }}"
+        migrated_leader: >-
+          {{ hostvars[groups[frontend_group | d('frontend')][0]]
+             ._odv_raft_leader | d('') }}
       run_once: true
 
     - name: "FE HA: display leader change"
@@ -377,7 +378,10 @@
         fe_ha_failed_subchecks: >-
           {{ (['VIP reachability after leader migration'] if fe_ha_vip_failed_migrated | length > 0 else [])
              + (['A new FE leader node after the failover'] if (migrated_leader == '' or migrated_leader == initial_leader) else [])
-             + (['Check content of the config directory for file diffs at all FE nodes'] if config_diff_report.status != 'ok' else []) }}
+             + (['Check content of the config directory for file diffs at all FE nodes'] if config_diff_report.status != 'ok' else [])
+             + (['RAFT service placement after leader failover']
+                if not (hostvars[groups[frontend_group | d('frontend')][0]]._odv_raft_ok | d(false) | bool)
+                else []) }}
 
     - name: "FE HA: record overall result (ok)"
       ansible.builtin.include_role:
@@ -452,6 +456,32 @@
         - initial_leader is defined
         - inventory_hostname == groups[frontend_group | d('frontend')][0]
         - (fe_ha_leader_state.stdout | d('')) != 'active'
+
+    - name: "FE HA always: validate RAFT service placement after frontend restoration"
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: check_raft_services.yml
+      vars:
+        raft_check_label: "RAFT service placement after frontend restoration"
+        raft_check_zone: "{{ fe_ha_zone_name }}"
+      when:
+        - initial_leader is defined
+        - inventory_hostname == groups[frontend_group | d('frontend')][0]
+
+    - name: "FE HA always: record failed final service placement"
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: record_result.yml
+      vars:
+        result_key: "FE HA validation"
+        result_value: failed
+        result_comment: >-
+          {{ (verification_comments | d({})).get('FE HA validation', '') }}
+          RAFT service placement after frontend restoration failed.
+      when:
+        - initial_leader is defined
+        - inventory_hostname == groups[frontend_group | d('frontend')][0]
+        - not (_odv_raft_ok | d(false) | bool)
 
     # 4) Standalone report renders exactly once, from the first frontend's
     #    facts, in every outcome (success, rescue, partial run).

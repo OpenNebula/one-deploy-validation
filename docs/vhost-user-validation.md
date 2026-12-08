@@ -433,3 +433,18 @@ This validation covers vhost-user filesystem prerequisites: runtime directories,
 It does not validate DPDK PCI binding, DPDK allowlist persistence, OVS bridge topology, DPDK interface initialization, PMD placement, NUMA locality, network throughput, or packet latency.
 
 Those concerns are covered by separate validation tests.
+
+## Applicability in heterogeneous deployments
+
+Vhost-user runtime validation should be enabled for hosts
+using the relevant vhost-user networking configuration.
+
+In mixed OVS and OVS-DPDK deployments, inventory expressions
+or host-specific variables may restrict this role to
+applicable hypervisors.
+
+The absence of optional sockets is not equivalent to a
+permission, ownership, ACL or SELinux failure.
+
+Configured required paths and sockets remain subject to
+their corresponding assertions.

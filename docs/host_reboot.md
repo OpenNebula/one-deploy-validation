@@ -9,7 +9,7 @@ Validates the resilience and recovery of OpenNebula KVM hypervisor nodes followi
 It executes post-reboot health checks by:
 1. Cryptographically proving the OS kernel rebooted (via `/proc/sys/kernel/random/boot_id` transition).
 2. Verifying that critical virtualization daemons (like `libvirtd`, OVS, and Prometheus exporters) start automatically on boot.
-3. Inspecting sthe post-reboot system journal (`journalctl`) to flag underlying hardware, ACPI, or driver errors that occurred during the boot sequence.
+3. Inspecting the post-reboot system journal (`journalctl`) to flag underlying hardware, ACPI, or driver errors that occurred during the boot sequence.
 4. Confirming that the OpenNebula frontend successfully resumes monitoring the node.
 
 Because this is a destructive test that briefly removes compute capacity, it is disabled by default.
@@ -22,8 +22,8 @@ Because this is a destructive test that briefly removes compute capacity, it is 
 4. **Phase 2 (Reboot):** The `reboot` module is triggered on the hypervisor. Ansible waits for SSH to return based on the configured timeouts.
 5. **Phase 3 (Post-Reboot Verification):**
     * The role compares the pre and post-reboot `boot_id` values to confirm a new kernel boot.
-    * The role uses systemd to verify that all daemons listed in `validation.host_reboot.required_services` are `active`.
-    * `journalctl -b 0` is queried for errors, filtering out expected/harmless warnings defined in `journal_exclude_patterns`.
+    * The role polls systemd until required services become active, allowing asynchronous service initialization to complete.
+    * `journalctl -b 0` is queried using the configured priority and exclusion patterns. Remaining entries are classified as INFO, WARN or FAIL.
 6. **Phase 4 (OpenNebula Reconciliation):** The node is brought back online (`onehost enable` + `onehost forceupdate`). The role polls the frontend until the node's state returns to `MONITORED` (`on`).
 7. **Phase 5 (Reporting):** The results of the assertions are evaluated, and an aggregate pass/fail verdict is recorded for the node.
 
@@ -136,7 +136,7 @@ Report keys recorded via `verification_result` (comments carry the error detail 
 
 * `[<node>] Node reboot boot_id transition` - `ok`/`failed`. `failed` means the OS kernel did not actually reset (e.g., the reboot command was ignored by a systemd inhibitor).
 * `[<node>] <desc> (<name>) active post-reboot` - `ok`/`failed`. One row is generated per service in `required_services`. Failure includes the `ActiveState` and `LoadState`.
-* `[<node>] System journal post-reboot error check` - `ok`/`failed`. `failed` lists the number of errors and itemizes the log lines inside the report's `NOTE` block.
+* `[<node>] System journal post-reboot error check` - `ok`/`info`/`warn`/`failed`. The report includes severity counts and individual journal entries.
 * `[<node>] OpenNebula node re-monitoring` - `ok`/`failed`. Proves the `oned` daemon successfully transitioned the host back to `on`.
 * `Host reboot validation` - Aggregate summary row: `ok` if all checks across all tested nodes passed. `failed` if any underlying check failed. `skipped` if cluster discovery failed or no valid target nodes were found.
 * `Host reboot on <node>` - Usually absent. Appears as `skipped` if the node was safely bypassed because it hosts the OpenNebula Frontend, or `failed` if the Ansible harness itself crashed (e.g., unreachable SSH before the test began).
@@ -149,3 +149,50 @@ Badges in the HTML/PDF report follow the shared mapping: values containing `fail
 * **always block (unconditional restore):** If a reboot times out or a service check fails, the playbook guarantees the node is not left isolated. It unconditionally executes `onehost enable` and `onehost forceupdate` for the target host ID.
 * **Leftovers:** If the `always` block fails to re-enable the host, it records the failure via `record_leftover` (type `host_state`), which surfaces as a red `LEFTOVER` in the Execution & Cleanup Summary.
 * **rescue:** Catches harness bugs (e.g., Jinja parsing errors or CLI command crashes). It records a harness failure for the specific node and proceeds to the next node or role without aborting the play.
+
+## Post-reboot journal classification
+
+Journal entries are evaluated using three severity categories:
+
+- INFO: recognized informational events or conditions verified
+  against the expected hardware configuration.
+- WARN: recognized non-fatal conditions requiring attention.
+- FAIL: unclassified errors or conditions that cannot be
+  established as non-fatal.
+
+The classification logic is implemented in
+`roles/host_reboot/files/classify_boot_journal.py`.
+
+Inventory-defined PCI and SR-IOV configuration can be used to
+evaluate interface-renaming conflicts and VF initialization
+messages against the resulting hardware state.
+
+| Parameter | Description |
+|---|---|
+| `validation.host_reboot.journal_exclude_patterns` | Entries excluded before classification. |
+| `validation.host_reboot.journal_info_patterns` | Informational-message patterns. |
+| `validation.host_reboot.journal_warn_patterns` | Warning-message patterns. |
+
+Defaults are maintained in `roles/host_reboot/defaults/main.yml`.
+
+Unrecognized errors remain failures. Informational and warning
+journal entries do not by themselves fail the aggregate reboot
+validation.
+
+## Post-reboot configuration consistency
+
+Where applicable, the role compares the recovered Open vSwitch
+configuration with the deployment inventory.
+
+Configuration drift remains a validation failure even when
+the host successfully reboots and resumes monitoring.
+
+## RAFT-aware frontend recovery
+
+When a rebooted hypervisor hosts a frontend VM, recovery
+validation accounts for RAFT service placement.
+
+Leader-only services must be active on the elected leader
+and inactive on followers. Their systemd units remain enabled.
+
+See [Core Services verification](validation.md) for details.

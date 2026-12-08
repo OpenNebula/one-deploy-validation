@@ -4,7 +4,7 @@ Enable flag: `validation.run_core_services` · Play tag: `-t core_services`
 
 ## What it validates
 
-Checks that the OpenNebula control plane on the primary frontend is healthy and resilient: the XML-RPC API answers, every configured systemd unit (oned, gate, flow, Fireedge by default) is enabled at boot and survives a restart, the OS package manager has an OpenNebula repository configured, one-gate/one-flow/Fireedge listen on their configured ports, every registered KVM host survives a disable/enable monitoring cycle, and datastores and marketplaces are registered with sane capacity. All checks run with `failed_when: false` — a failing check is recorded in the report and the run continues.
+Checks that the OpenNebula control plane on the primary frontend is healthy and resilient: the XML-RPC API answers, configured systemd units have the expected boot enablement and runtime state, with RAFT-aware handling of leader-only services, the OS package manager has an OpenNebula repository configured, one-gate/one-flow/Fireedge listen on their configured ports, every registered KVM host survives a disable/enable monitoring cycle, and datastores and marketplaces are registered with sane capacity. All checks run with `failed_when: false` — a failing check is recorded in the report and the run continues.
 
 ## How it works
 
@@ -12,10 +12,10 @@ The role runs only on the **first host of the frontend group** (the primary FE);
 
 1. Optional induced-failure hook fires if `odv_fail_in=core_services` (or `validation.debug.fail_in`), then facts and `service_facts` are gathered and the `jc`/`jq` packages are installed via the shared tracked installer (manifested, so the sweep can remove them later).
 2. `oneuser list` verifies the XML-RPC API.
-3. For each entry of `validation.core_services.service_list`: record whether the unit is enabled at boot, restart it, and record whether it is running afterwards. Units not present on the FE get a `skipped - service not present` row instead.
+3. For ordinary entries of `validation.core_services.service_list`: record boot enablement, restart the unit, and verify its runtime state. HA leader-only services are handled separately. Units not present on the FE get a `skipped - service not present` row instead.
 4. `oned -v` records the version; the OS package sources are grepped for the configured OpenNebula repository (Debian and RedHat families).
 5. On OpenNebula < 6.99 with `opennebula-scheduler.service` present, the legacy scheduler is stop/started and `sched.log` is checked for `oned successfully contacted`.
-6. one-gate and one-flow listening ports are verified against their server config files; `opennebula-flow` is additionally stop/start cycled.
+6. OneGate and OneFlow listening ports are checked on the elected RAFT leader in HA deployments. The ordinary OneFlow stop/start test is not applied to HA followers.
 7. If `validation.core_services.check_fireedge_ui` is true and the unit exists, Fireedge is stop/start cycled, checked for boot enablement, its listening socket is polled (5 × 2 s), and the listen address is curl-ed. Otherwise all four Fireedge keys are recorded as skipped.
 8. Every host registered in `onehost list` is manifested (`host_state`), then cycled: `onehost disable` → `enable` → `forceupdate` → poll up to 300 s (30 × 10 s) for the host to return to state `on`.
 9. Datastore and marketplace pools are listed; non-`system` datastores must not report negative `FREE_MB`.
@@ -29,7 +29,7 @@ The role runs only on the **first host of the frontend group** (the primary FE);
 - systemd (the role relies on `service_facts` and `systemctl`), plus `ss` and `curl` on the FE.
 - Package-manager access to install `jc` and `jq` (or have them preinstalled).
 - Registered hypervisor hosts whose monitoring can bring them back to state `on` within 300 s of a disable/enable cycle. Do not run this while a host is fenced or down — the cycle check will fail on it.
-- Tolerance for brief service interruption: every listed unit is restarted, so the API/GUI blink, and on HA the RAFT leader fails over.
+- Tolerance for brief service interruption: ordinary configured units may be restarted, so the API/GUI blink, and on HA the RAFT leader fails over.
 
 ## Configuration
 
@@ -100,6 +100,49 @@ Badges in the HTML/PDF report follow the shared mapping: values containing `fail
 ## Cleanup & failure behavior
 
 - **Manifest:** each registered host is manifested as type `host_state` before cycling; `jc`/`jq` are manifested as type `package` only if this run actually installed them.
-- **always block (unconditional restore):** every registered host is re-enabled — but **only** when its state is genuinely `dsbl`/`off`/`offline`/`disabled`, followed by `onehost forceupdate`. A blind `onehost enable` on an already-enabled host would reset its monitoring to INIT and leave the cluster momentarily unschedulable for the next test, so healthy hosts are left untouched. All `service_list` units, the legacy scheduler (< 6.99) and Fireedge are then (re)started regardless of check outcomes.
+- **always block (unconditional restore):** every registered host is re-enabled — but **only** when its state is genuinely `dsbl`/`off`/`offline`/`disabled`, followed by `onehost forceupdate`. A blind `onehost enable` on an already-enabled host would reset its monitoring to INIT and leave the cluster momentarily unschedulable for the next test, so healthy hosts are left untouched. Ordinary services, the legacy scheduler (< 6.99) and Fireedge are restored as applicable. Leader-only services are not blindly started on HA followers; their final placement is verified.
 - **Leftovers:** any host the always block failed to re-enable is recorded via `record_leftover` (type `host_state`) and rendered as a red LEFTOVER row in the report's Execution & Cleanup Summary. `host_state` entries are deliberately excluded from the final sweep plan — restoration is this role's own job; the sweep only reports them. Manifested packages installed by this run are uninstalled by the final sweep.
 - **rescue:** catches harness bugs only (plumbing failures — individual checks cannot throw) and records `Core services validation = failed` with the failing task's detail. The play never aborts.
+
+## RAFT-aware service placement
+
+In HA deployments, frontend services must be evaluated according
+to their current RAFT role.
+
+The expected state for leader-only services is:
+
+| Frontend role | ActiveState | UnitFileState |
+|---|---|---|
+| RAFT leader | active | enabled |
+| RAFT follower | inactive | enabled |
+
+Enabled units on followers are intentional: these frontends must
+be able to assume leadership during a subsequent failover.
+
+The shared validation obtains the current RAFT membership and
+leadership, queries systemd on the frontends and checks that
+RAFT state remained consistent during the observation.
+
+Transient leadership changes are retried. A service running on
+an unexpected frontend is a validation failure.
+
+The service-placement checks are read-only and shared by core
+services, frontend HA and frontend recovery after host reboot.
+
+### Configuration
+
+    validation:
+      ha_leader_only_services:
+        - opennebula-gate.service
+        - opennebula-flow.service
+      raft_services_retries: 30
+      raft_services_retry_delay: 5
+
+| Parameter | Default | Description |
+|---|---|---|
+| `validation.ha_leader_only_services` | OneGate and OneFlow | Services expected to run only on the leader. |
+| `validation.raft_services_retries` | 30 | Attempts to obtain consistent service placement. |
+| `validation.raft_services_retry_delay` | 5 | Delay between attempts in seconds. |
+
+The configured policy must match the deployment's HA service
+management implementation.

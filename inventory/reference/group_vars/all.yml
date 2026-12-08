@@ -59,6 +59,14 @@ validation:
       # Add other services if more should be checked.
     check_fireedge_ui: true
 
+  # RAFT leader-only service placement policy.
+  # Units remain enabled on followers but must be inactive.
+  ha_leader_only_services:
+    - opennebula-gate.service
+    - opennebula-flow.service
+  raft_services_retries: 30
+  raft_services_retry_delay: 5
+
   # TEST CASE NAME: Host Reboot
   # DESCRIPTION: Reboot selected nodes and check that required services start
   # and the host is monitored again.
@@ -111,7 +119,7 @@ validation:
     check_journal_errors: true
     # The severity log level threshold passed to `journalctl -p <priority>`.
     # Accepts systemd log levels: "emerg" (0), "alert" (1), "crit" (2), or "err" (3).
-    # Any log entry matching this priority or higher is flagged as a failure.
+    # Entries matching this priority or higher are classified as INFO, WARN or FAIL.
     journal_priority: "err"
     # List of regex patterns to suppress and filter out from flagged errors.
     # Useful for ignoring benign hardware quirks, cosmetic BIOS bugs, or known lab noise
@@ -120,6 +128,13 @@ validation:
     journal_exclude_patterns:
       - "ACPI BIOS Error"
       - "pci.*aer"
+
+    # Optional journal severity overrides.
+    # When omitted, defaults are inherited from the host_reboot role:
+    # host_reboot_journal_info_patterns
+    # host_reboot_journal_warn_patterns
+    # journal_info_patterns: [...]
+    # journal_warn_patterns: [...]
 
   # CLEANUP BEHAVIOR: the suite always removes every resource it created
   # (VMs, vnets, flow services, exported images/templates, files, packages),

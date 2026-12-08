@@ -161,7 +161,7 @@ SR-IOV VF count on <hostname>
 
 The host summary fails if any configured Physical Function fails.
 
-Hosts with no inventory entries containing `set_numvfs` are skipped.
+Hosts with no inventory entries containing `set_numvfs` are non-applicable and do not contribute a failed or warning hardware validation result.
 
 ## Validation after reboot
 

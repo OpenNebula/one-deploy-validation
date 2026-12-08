@@ -96,20 +96,6 @@
 
       {{ out }}
 
-- name: Record no inventory-defined DPDK PCI devices
-  ansible.builtin.include_role:
-    name: validation_common
-    tasks_from: record_result.yml
-  vars:
-    result_key: >-
-      DPDK PCI driver binding on {{ inventory_hostname }}
-    result_value: "skipped — no inventory-defined physical DPDK PCI devices"
-    result_comment:
-      default_driver: "{{ _dpdk_pci_driver_config.default_driver }}"
-      driver_overrides: "{{ _dpdk_pci_driver_config.driver_overrides }}"
-  when:
-    - _dpdk_pci_driver_expected | length == 0
-
 - name: Validate inventory-defined DPDK PCI devices
   ansible.builtin.include_tasks: validate-device.yml
   loop: "{{ _dpdk_pci_driver_expected | dict2items }}"

@@ -364,8 +364,7 @@ The test applies when at least one of the following indicates PMD use:
 - a runtime OVS `pmd-cpu-mask`;
 - OVS runtime PMD threads.
 
-A host without a PMD configuration or runtime PMD threads is reported as
-skipped.
+A host without an applicable PMD configuration or runtime PMD threads does not contribute a failed or warning PMD validation result. Applicable CPU isolation and PMD configuration mismatches remain failures.
 
 ## Read-only behavior
 

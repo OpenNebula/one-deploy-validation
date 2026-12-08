@@ -291,23 +291,6 @@
         | list
       }}
 
-- name: Record no vhost-user sockets found
-  ansible.builtin.include_role:
-    name: validation_common
-    tasks_from: record_result.yml
-  vars:
-    result_key: >-
-      Vhost-user sockets on {{ inventory_hostname }}
-    result_value: "skipped — no existing or expected sockets"
-    result_comment:
-      directory: "{{ _vhost_user_config.sockets.directory }}"
-      inspect_existing: >-
-        {{ _vhost_user_config.sockets.inspect_existing | d(true) }}
-      expected_paths: >-
-        {{ _vhost_user_config.sockets.expected_paths | d([]) }}
-  when:
-    - _vhost_user_socket_paths | length == 0
-
 - name: Validate vhost-user sockets
   ansible.builtin.include_tasks: validate-socket.yml
   loop: "{{ _vhost_user_socket_paths }}"

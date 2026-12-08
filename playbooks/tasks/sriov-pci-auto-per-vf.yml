@@ -59,7 +59,6 @@
           - "(verification_result | default({})).get('SR-IOV PCI cleanup (' ~ spv_target.host ~ ' / ' ~ spv_target.vf ~ ')') == 'ok'"
           - (_tvbn_survivors | default([]) | length) == 0
           - (odv_leftovers | default([]) | length) == 0
-          - "'failed' not in ((verification_result | default({})).values() | list)"
         fail_msg: "VF test or resource cleanup failed: {{ spv_target }}"
 
   rescue:

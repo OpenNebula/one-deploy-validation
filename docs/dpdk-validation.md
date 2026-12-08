@@ -97,7 +97,26 @@ runtime_dpdk_devices:
 with all missing, unexpected, duplicate and missing-hardware lists empty.
 
 # Non-DPDK hosts
-If the role is invoked on a host with no inventory-defined DPDK interfaces,
-the result is recorded as skipped.
+Applicability is determined using both the deployment inventory and effective runtime OVS configuration.
+A host without expected or discovered DPDK PCI devices does not produce a failed or warning hardware result.
 This allows the role to operate safely across a node group containing a mix
 of DPDK and non-DPDK hypervisors.
+
+## Runtime discovery and unexpected devices
+
+Runtime discovery evaluates the effective OVS DPDK allowlist
+and physical DPDK interface configuration independently of
+the inventory.
+
+Unexpected runtime devices can therefore be detected even when
+no DPDK PCI devices are declared in the inventory.
+
+PCI addresses are normalized before comparison. Missing,
+unexpected and duplicate devices remain validation failures.
+
+An absent DPDK allowlist is valid on a non-DPDK host.
+Failure to query an applicable OVS configuration must not be
+treated as proof that the host has no DPDK devices.
+
+VFIO driver binding alone does not establish successful OVS
+DPDK interface initialization.

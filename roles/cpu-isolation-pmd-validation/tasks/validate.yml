@@ -17,7 +17,7 @@
         if cpu_isolation_pmd_inventory_ovs_set_override is not none
         else (
           (hostvars[inventory_hostname].ovs | d({})).set
-          | d([])
+          | d([], true)
         )
       }}
     _cpu_pmd_inventory_kernel_params: >-

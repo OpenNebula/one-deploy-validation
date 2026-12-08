@@ -1,0 +1,142 @@
+---
+- name: Probe RAFT service placement
+  when: not (_odv_raft_ok | bool)
+  block:
+
+    - name: Query RAFT topology before service checks
+      ansible.builtin.command:
+        argv: >-
+          {{ [
+               'python3',
+               '-c',
+               lookup('file', role_path ~ '/files/raft_service_snapshot.py'),
+               raft_check_zone | d('0') | string,
+               raft_check_stopped | d('')
+             ] + _odv_raft_members }}
+      environment:
+        ONE_XMLRPC: "http://{{ one_vip }}:2633/RPC2"
+      delegate_to: "{{ _odv_raft_probe_host }}"
+      become: true
+      become_user: oneadmin
+      register: _odv_raft_before_cmd
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Parse initial RAFT topology
+      ansible.builtin.set_fact:
+        _odv_raft_before: >-
+          {{ (_odv_raft_before_cmd.stdout | from_json)
+             if (_odv_raft_before_cmd.rc | d(1)) == 0
+             else {} }}
+
+    - name: Read HA-managed service states on all frontends
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - show
+          - -p
+          - LoadState
+          - -p
+          - ActiveState
+          - -p
+          - UnitFileState
+          - "{{ _odv_unit[1] }}"
+      delegate_to: "{{ _odv_unit[0] }}"
+      become: true
+      register: _odv_raft_service_probe
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+      loop: "{{ _odv_raft_members | product(_odv_raft_units) | list }}"
+      loop_control:
+        loop_var: _odv_unit
+        label: "{{ _odv_unit[0] }} / {{ _odv_unit[1] }}"
+      when: _odv_raft_before.leader is defined
+
+    - name: Evaluate HA-managed service states
+      ansible.builtin.set_fact:
+        _odv_raft_unit_results: >-
+          {%- set out = [] -%}
+          {%- for r in _odv_raft_service_probe.results | d([]) -%}
+            {%- if not (r.skipped | d(false)) -%}
+              {%- set host = r._odv_unit[0] -%}
+              {%- set unit = r._odv_unit[1] -%}
+              {%- set expected = 'active'
+                    if host == _odv_raft_before.leader
+                    else 'inactive' -%}
+              {%- set lines = r.stdout_lines | d([]) -%}
+              {%- set passed =
+                    (r.rc | d(1) == 0)
+                    and ('LoadState=loaded' in lines)
+                    and ('ActiveState=' ~ expected in lines)
+                    and ('UnitFileState=enabled' in lines) -%}
+              {%- set _ = out.append({
+                    'host': host,
+                    'service': unit,
+                    'expected_active_state': expected,
+                    'expected_unit_state': 'enabled',
+                    'actual': lines,
+                    'ok': passed
+                  }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Recheck RAFT topology after service checks
+      ansible.builtin.command:
+        argv: >-
+          {{ [
+               'python3',
+               '-c',
+               lookup('file', role_path ~ '/files/raft_service_snapshot.py'),
+               raft_check_zone | d('0') | string,
+               raft_check_stopped | d('')
+             ] + _odv_raft_members }}
+      environment:
+        ONE_XMLRPC: "http://{{ one_vip }}:2633/RPC2"
+      delegate_to: "{{ _odv_raft_probe_host }}"
+      become: true
+      become_user: oneadmin
+      register: _odv_raft_after_cmd
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Parse final RAFT topology
+      ansible.builtin.set_fact:
+        _odv_raft_after: >-
+          {{ (_odv_raft_after_cmd.stdout | from_json)
+             if (_odv_raft_after_cmd.rc | d(1)) == 0
+             else {} }}
+
+    - name: Evaluate stable RAFT service placement
+      ansible.builtin.set_fact:
+        _odv_raft_leader: >-
+          {{ _odv_raft_before.leader
+             if _odv_raft_before.leader is defined
+             and _odv_raft_before == _odv_raft_after
+             else '' }}
+        _odv_raft_ok: >-
+          {{ _odv_raft_before.leader is defined
+             and _odv_raft_before == _odv_raft_after
+             and (_odv_raft_unit_results | length)
+                 == ((_odv_raft_members | length) * (_odv_raft_units | length))
+             and (_odv_raft_unit_results
+                  | rejectattr('ok')
+                  | list
+                  | length) == 0 }}
+        _odv_raft_errors: >-
+          {{ [
+               _odv_raft_before_cmd.stderr | d(''),
+               _odv_raft_after_cmd.stderr | d('')
+             ] | reject('equalto', '') | list }}
+
+    - name: Wait before retrying RAFT service validation
+      ansible.builtin.wait_for:
+        timeout: "{{ validation.raft_services_retry_delay | d(5) }}"
+      delegate_to: localhost
+      become: false
+      when:
+        - not (_odv_raft_ok | bool)
+        - (_odv_raft_attempt | int) < (_odv_raft_attempt_count | int)

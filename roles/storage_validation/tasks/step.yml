@@ -6,6 +6,7 @@
     host_id: "{{ _sv_host_id }}"
     template_id: "{{ _export_template_id | d('') }}"
     datastore_id: "{{ _sv_cluster.image_ds_id }}"
+    system_ds_id: "{{ _sv_cluster.system_ds_id | d('') }}"
     vnet: "{{ _sv_cluster.vnet_name }}"
     probe_state: "{{ _sv_state }}"
     timeout: "{{ _sv_config.timeout | d(300) }}"

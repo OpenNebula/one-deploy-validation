@@ -98,6 +98,14 @@ class DiskProbe:
     def running(self):
         return wait_vm(self.state["vm_id"], self.timeout, self.interval, "running", self.host)
 
+    def deploy(self):
+        args = [self.host]
+        system_ds_id = self.params.get("system_ds_id")
+        if system_ds_id:
+            args.append(system_ds_id)
+        args.append("--enforce")
+        self.vm_action("deploy", *args)
+
     def image_ready(self):
         def inspect():
             image = json.loads(run_command(["oneimage", "show", self.state["image_id"], "-j"]))["IMAGE"]
@@ -122,7 +130,7 @@ class DiskProbe:
                                          "--nic", p["vnet"], "--name", self.name, "--ssh", "--net_context"]))
         self.state["vm_id"] = vm_id
         wait_held(vm_id, self.timeout, self.interval)
-        self.vm_action("deploy", self.host, "--enforce")
+        self.deploy()
         ip = guest_ip(self.running())
         self.state["boot_id"] = wait_guest(ip, self.timeout, self.interval)
         before = inventory(ip)
@@ -172,7 +180,7 @@ class DiskProbe:
     def redeploy(self):
         self.vm_action("undeploy")
         self.wait(lambda: str(vm_info(self.state["vm_id"])["STATE"]) == "9", "VM to reach UNDEPLOYED")
-        self.vm_action("deploy", self.host, "--enforce")
+        self.deploy()
         self.verify()
 
     def poweroff(self):
@@ -239,6 +247,7 @@ def main():
         operation=dict(required=True, choices=["attach", "reboot", "redeploy", "poweroff", "resume",
                                                "detach", "cleanup_vm", "cleanup_image"]),
         name=dict(required=True), host_id=dict(type="str"), template_id=dict(type="str"),
+        system_ds_id=dict(type="str", default=""),
         datastore_id=dict(type="str"), vnet=dict(type="str"), probe_state=dict(type="dict", default={}),
         timeout=dict(type="int", default=300), poll_interval=dict(type="int", default=5),
     ))

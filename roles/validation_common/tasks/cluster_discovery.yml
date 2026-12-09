@@ -133,6 +133,7 @@
                       | selectattr('TYPE', 'eq', '0')
                       | map(attribute='ID') | list | first | d('')
            ) }}
+      system_ds_id: "{{ _override.system_ds_id | d('') }}"
       vnet_names: "{{ _vnet_pool | selectattr('ID', 'in', _vnet_ids) | map(attribute='NAME') | list }}"
       vnet_names_eligible: "{{ _eligible_vnet_names }}"
       vnet_override: "{{ _override.vnet_name | d('') }}"

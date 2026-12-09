@@ -4,6 +4,20 @@ Enable `validation.run_storage_validation` to verify a persistent data disk thro
 
 The frontend needs working OpenNebula CLI access as `oneadmin`, a cluster image datastore with room for the test VM and a 64 MiB data image, and a vNet on which `oneadmin` can SSH to the guest as root. The Linux guest must support contextualization, ACPI shutdown, virtio-blk serials in sysfs, and the standard `dd`, `od`, and `sync` commands. The default marketplace app comes from `validation.test_vm.vm.market_name`, falling back to Alpine Linux 3.21. Use the usual `validation.clusters` and `validation.cluster_overrides` settings to select clusters, datastores, and networks.
 
+When multiple System Datastores are available in the same cluster, set the optional `system_ds_id` cluster override to explicitly select the System Datastore used for initial VM deployment and redeployment.
+
+For example:
+
+```yaml
+validation:
+  cluster_overrides:
+    default:
+      image_ds_id: 102
+      system_ds_id: 100
+```
+
+If `system_ds_id` is omitted, storage validation retains the default
+
 ## Running the checks
 
 Merge the following settings into the inventory's existing `validation` mapping.

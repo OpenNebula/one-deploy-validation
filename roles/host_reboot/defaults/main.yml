@@ -20,3 +20,13 @@ validation:
     journal_exclude_patterns:
       - "ACPI BIOS Error"
       - "pci.*aer"
+
+
+# Recognized non-blocking journal messages.
+host_reboot_journal_info_patterns:
+  - 'kernel: x86/cpu: SGX disabled or unsupported by BIOS'
+  - 'kernel: dmar[0-9]+ SVM disabled, incompatible paging mode'
+
+host_reboot_journal_warn_patterns:
+  - 'ovs-vswitchd.*dpif_netlink.*failed to offload flow: Invalid argument'
+  - 'ovs-vswitchd.*dpif_netlink.*Dropped [0-9]+ log messages.*due to excessive rate'

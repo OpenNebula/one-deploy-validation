@@ -276,11 +276,7 @@ DPDK PCI driver binding on <hostname>
 
 The host summary is `failed` if any expected PCI device fails.
 
-Hosts with no inventory-defined physical DPDK PCI devices are recorded as:
-
-```text
-skipped — no inventory-defined physical DPDK PCI devices
-```
+Hosts without inventory-defined physical DPDK PCI devices are non-applicable and do not contribute a failed or warning hardware validation result.
 
 ## Validation after reboot
 

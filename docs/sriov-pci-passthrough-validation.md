@@ -115,3 +115,41 @@ Replace the reference inventory with the target deployment inventory.
 
 The validation is disabled by default because it creates
 and terminates virtual machines.
+
+## Automatic discovery and consolidated execution
+
+Automatic discovery selects eligible free VFs and executes
+individual passthrough validation on the elected frontend.
+
+    validation:
+      run_sriov_pci_passthrough_validation: true
+      sriov_pci_passthrough:
+        discovery: auto
+        template_id: "<TEMPLATE_ID>"
+        targets: []
+        excluded_hosts: []
+        excluded_frontends: []
+
+Each selected VF is evaluated using its own preflight,
+VM request, deployment, PCI allocation, libvirt hostdev
+and cleanup results.
+
+An unrelated failure recorded by an earlier validation role
+must not invalidate an otherwise successful VF test.
+
+Automatic validation records an aggregate
+`SR-IOV PCI automatic validation` result containing the
+target count, failed SR-IOV checks and recorded leftovers.
+
+When no safe free VFs are available, the test records a skip
+rather than claiming successful passthrough coverage.
+
+When imported by the consolidated validation playbook, a failed
+SR-IOV aggregate result is recorded without aborting subsequent
+validation and reporting plays solely because of that result.
+
+Direct standalone execution of `playbooks/sriov-pci-auto.yml`
+retains explicit failure enforcement.
+
+Resource safety checks and cleanup failure reporting remain
+in place.

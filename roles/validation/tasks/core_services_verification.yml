@@ -14,6 +14,15 @@
 #     (one_version < 6.99) and fireedge.
 
 - name: Core services verification harness
+  vars:
+    _odv_core_service_list: >-
+      {{ validation.core_services.service_list
+         | rejectattr('name', 'in',
+             (validation.ha_leader_only_services | d([
+               'opennebula-gate.service',
+               'opennebula-flow.service'
+             ])) if one_vip is defined else [])
+         | list }}
   block:
     - name: "Debug: induced failure hook"
       ansible.builtin.fail:
@@ -66,7 +75,7 @@
         result_key: "{{ svc.desc + ' is enabled' }}"
         result_value: "{{ 'ok' if _svc_status == 'enabled' else 'failed' }}"
         result_comment: "{{ '' if _svc_status == 'enabled' else ('unit status: ' ~ _svc_status) }}"
-      loop: "{{ validation.core_services.service_list }}"
+      loop: "{{ _odv_core_service_list }}"
       loop_control:
         loop_var: svc
         label: "{{ svc.name }}"
@@ -79,7 +88,7 @@
       vars:
         result_key: "{{ svc.desc + ' not installed' }}"
         result_value: "skipped - service not present"
-      loop: "{{ validation.core_services.service_list }}"
+      loop: "{{ _odv_core_service_list }}"
       loop_control:
         loop_var: svc
         label: "{{ svc.name }}"
@@ -91,7 +100,7 @@
         state: restarted
       register: restarted
       failed_when: false
-      loop: "{{ validation.core_services.service_list }}"
+      loop: "{{ _odv_core_service_list }}"
       loop_control:
         loop_var: svc
         label: "{{ svc.name }}"
@@ -114,7 +123,7 @@
               (restarted.results | d([]) | selectattr('svc', 'defined')
                | selectattr('svc.name', 'eq', svc.name)
                | map(attribute='msg', default='') | join(' '))) | trim | truncate(800) }}
-      loop: "{{ validation.core_services.service_list }}"
+      loop: "{{ _odv_core_service_list }}"
       loop_control:
         loop_var: svc
         label: "{{ svc.name }}"
@@ -227,13 +236,24 @@
     # ------------------------------------------------------------------ #
     # one-gate / one-flow                                                #
     # ------------------------------------------------------------------ #
+    - name: Validate HA-managed services before port checks
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: check_raft_services.yml
+      vars:
+        raft_check_label: "Core services RAFT placement"
+      when: one_vip is defined
+
     - name: Verify one-gate listen & port on the server
       ansible.builtin.shell: >
         ss -tlpn | grep $(cat /etc/one/onegate-server.conf | awk '/:port:/ {print $2}')
       register: onegate_service
       failed_when: false
+      delegate_to: "{{ _odv_raft_leader | d(inventory_hostname, true) }}"
+      when: one_vip is not defined or (_odv_raft_ok | d(false) | bool)
 
     - name: "Record: one-gate listens on the server"
+      when: one_vip is not defined or (_odv_raft_ok | d(false) | bool)
       ansible.builtin.include_role:
         name: validation_common
         tasks_from: record_result.yml
@@ -246,7 +266,9 @@
               (onegate_service.stderr | d(''))) | trim | truncate(800) }}
 
     - name: Verify one-flow stop and start
-      when: "'opennebula-flow.service' in ansible_facts.services"
+      when:
+        - one_vip is not defined
+        - "'opennebula-flow.service' in ansible_facts.services"
       block:
         - name: Stop one-flow service
           ansible.builtin.service:
@@ -288,15 +310,20 @@
       vars:
         result_key: "Verify one-flow stops and starts"
         result_value: "skipped - opennebula-flow service not present"
-      when: "'opennebula-flow.service' not in ansible_facts.services"
+      when:
+        - one_vip is not defined
+        - "'opennebula-flow.service' not in ansible_facts.services"
 
     - name: Verify oneflow listen & port on the server
       ansible.builtin.shell: >
         ss -tlpn | grep -o $(cat /etc/one/oneflow-server.conf | awk '/^:port:/ {print $2}')
       register: oneflow_status
       failed_when: false
+      delegate_to: "{{ _odv_raft_leader | d(inventory_hostname, true) }}"
+      when: one_vip is not defined or (_odv_raft_ok | d(false) | bool)
 
     - name: "Record: one-flow service port is open on the server"
+      when: one_vip is not defined or (_odv_raft_ok | d(false) | bool)
       ansible.builtin.include_role:
         name: validation_common
         tasks_from: record_result.yml
@@ -608,7 +635,7 @@
         # empty _core_svc_re degrades to '^$', which matches no real key
         # (never a false positive) instead of the unguarded '^()...$'.
         _core_static_re: >-
-          ^(XML-RPC API status|Oned version|Configured OpenNebula repository|OpenNebula scheduler|OpenNebula one-gate|Verify one-flow|Verify fireedge|Verify connection to a fireedge server|Status of the registered KVM hosts|Put hosts offline|Datastores list|Datastore capacity|Registered marketplaces)
+          ^(Core services RAFT placement|XML-RPC API status|Oned version|Configured OpenNebula repository|OpenNebula scheduler|OpenNebula one-gate|Verify one-flow|Verify fireedge|Verify connection to a fireedge server|Status of the registered KVM hosts|Put hosts offline|Datastores list|Datastore capacity|Registered marketplaces)
         _core_svc_descs: "{{ (validation.core_services.service_list | d([])) | map(attribute='desc') | map('regex_escape') | list }}"
         _core_svc_re: >-
           {{ ('^(' ~ (_core_svc_descs | join('|')) ~ ')( is enabled| restarted| not installed)$') if _core_svc_descs | length > 0 else '^$' }}
@@ -680,7 +707,7 @@
         name: "{{ svc.name }}"
         state: started
       failed_when: false
-      loop: "{{ validation.core_services.service_list }}"
+      loop: "{{ _odv_core_service_list }}"
       loop_control:
         loop_var: svc
         label: "{{ svc.name }}"
@@ -701,3 +728,25 @@
         state: started
       failed_when: false
       when: "'opennebula-fireedge.service' in (ansible_facts.services | d({}))"
+
+- name: Validate HA-managed services after core services cleanup
+  ansible.builtin.include_role:
+    name: validation_common
+    tasks_from: check_raft_services.yml
+  vars:
+    raft_check_label: "RAFT service placement after core services cleanup"
+  when: one_vip is defined
+
+- name: Record failed final RAFT service placement
+  ansible.builtin.include_role:
+    name: validation_common
+    tasks_from: record_result.yml
+  vars:
+    result_key: "Core services validation"
+    result_value: failed
+    result_comment: >-
+      {{ (verification_comments | d({})).get('Core services validation', '') }}
+      RAFT service placement after core services cleanup failed.
+  when:
+    - one_vip is defined
+    - not (_odv_raft_ok | d(false) | bool)

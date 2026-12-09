@@ -158,3 +158,24 @@ Any unexpected failure lands in `rescue:` (recording
 `FE HA validation = failed`), and `always:` still restores the leader and
 renders the standalone report. Leadership and VIP placement are left where
 the failover put them.
+
+## Leader-only service validation
+
+In addition to RAFT leadership and VIP reachability, the role
+verifies leader-only service placement:
+
+- After leadership failover.
+- After restoration of the original frontend.
+
+The elected leader must run the configured leader-only services.
+Followers must not run these services, although their systemd
+units remain enabled.
+
+The role evaluates current RAFT leadership rather than assuming
+that the restored frontend automatically resumes leadership.
+
+See [Core Services verification](validation.md) for the shared
+service-placement policy and configuration parameters.
+
+Successful VIP migration does not override configuration parity
+or service-placement failures.

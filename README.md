@@ -38,7 +38,7 @@ supported options with defaults, examples, report output and cleanup behavior.
 | Connectivity matrix (VM-to-VM across vNets) | [docs/conn_matrix](./docs/conn_matrix.md) | `validation.run_conn_matrix` | off | `conn_matrix` |
 | VM lifecycle (per-host power, reboot, console, migration) | [docs/vm_lifecycle](./docs/vm_lifecycle.md) | `validation.run_vm_lifecycle` | off | `vm_lifecycle` |
 | LDAP authentication | [docs/ldap_auth](./docs/ldap_auth.md) | `validation.run_ldap_auth` | off | `ldap_auth` |
-| Host monitoring after offline/reboot/enable (**disruptive**: reboots one node per cluster) | [docs/host_reboot](./docs/host_reboot.md) | `validation.run_host_reboot` | off | `host_reboot` |
+| Host monitoring after offline/reboot/enable (**disruptive**: reboots selected hypervisors sequentially) | [docs/host_reboot](./docs/host_reboot.md) | `validation.run_host_reboot` | off | `host_reboot` |
 | VM High Availability (**destructive**: fences a host) | [docs/vm-ha](./docs/vm-ha.md) | `validation.run_vm_ha` | off | `vm_ha` |
 | Front-end High Availability (leader failover) | [docs/fe_ha](./docs/fe_ha.md) | `validation.run_fe_ha` | off | `fe_ha` |
 | Federation | [docs/federation](./docs/federation.md) | `validation.run_federation` | off | `federation` |
@@ -57,7 +57,7 @@ each access) — the whitelist for environments with restricted internet access.
 
 Tests are ordered so that destructive actions cannot poison other results: OneFlow runs
 before Core Services (whose oned restarts destabilize an HA leader for minutes), host reboot
-runs after ordinary checks, and VM HA runs afterward (a fenced, powered-off node must not fail
+runs before subsequent VM and hardware checks, and VM HA runs afterward (a fenced, powered-off node must not fail
 the other checks). A failed host reboot skips VM HA.
 
 ## Requirements
@@ -183,3 +183,16 @@ The one deliberately special case is the hypervisor fenced by the
 cleaned and re-enabled automatically at the end of the test; without it the
 node is left OFFLINE on purpose and the report carries the exact manual
 recovery runbook. See [docs/vm-ha.md](./docs/vm-ha.md).
+
+## Validation result classification
+
+Post-reboot journal validation distinguishes informational events,
+warnings and failures instead of treating every error-priority
+journal entry as fatal.
+
+Hardware-specific checks account for applicability to the deployment
+inventory and runtime configuration. Non-applicable checks must not
+be interpreted as infrastructure failures.
+
+In RAFT-based frontend deployments, leader-only services are
+validated against the current elected leader.

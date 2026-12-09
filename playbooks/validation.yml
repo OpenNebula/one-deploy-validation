@@ -148,6 +148,7 @@
 # Run network tests on the hypervisor hosts
 - hosts: "{{ node_group | d('node') }}"
   tags: [network_benchmark]
+  gather_facts: true
   vars:
     _gb_pre: "{{ (gpu_benchmark_phase | d((gpu_benchmark | d({})).phase | d('post'), true)) == 'pre' }}"
   roles:
@@ -371,6 +372,8 @@
 
 # One automatic PCI test per eligible PF on the elected leader.
 - ansible.builtin.import_playbook: sriov-pci-auto.yml
+  vars:
+    odv_sriov_consolidated_run: true
   tags: [sriov_pci_passthrough]
   when: hostvars['localhost'].odv_sriov_auto_enabled | d(false) | bool
 

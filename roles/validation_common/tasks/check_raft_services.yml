@@ -1,0 +1,36 @@
+---
+- name: Initialize RAFT service validation
+  ansible.builtin.set_fact:
+    _odv_raft_ok: false
+    _odv_raft_leader: ""
+    _odv_raft_before: {}
+    _odv_raft_after: {}
+    _odv_raft_unit_results: []
+    _odv_raft_errors: []
+
+- name: Wait for stable RAFT service placement
+  ansible.builtin.include_tasks: raft_services_attempt.yml
+  vars:
+    _odv_raft_members: "{{ groups[frontend_group | d('frontend')] }}"
+    _odv_raft_probe_host: "{{ _odv_raft_members[0] }}"
+    _odv_raft_units: >-
+      {{ validation.ha_leader_only_services | d([
+           'opennebula-gate.service',
+           'opennebula-flow.service'
+         ]) }}
+    _odv_raft_attempt_count: "{{ validation.raft_services_retries | d(30) | int }}"
+  loop: "{{ range(1, (validation.raft_services_retries | d(30) | int) + 1) | list }}"
+  loop_control:
+    loop_var: _odv_raft_attempt
+
+- name: Record RAFT service placement
+  ansible.builtin.include_tasks: record_result.yml
+  vars:
+    result_key: "{{ raft_check_label }}"
+    result_value: "{{ 'ok' if _odv_raft_ok else 'failed' }}"
+    result_comment:
+      leader: "{{ _odv_raft_leader }}"
+      raft_before: "{{ _odv_raft_before }}"
+      raft_after: "{{ _odv_raft_after }}"
+      services: "{{ _odv_raft_unit_results }}"
+      errors: "{{ _odv_raft_errors }}"

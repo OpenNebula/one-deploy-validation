@@ -188,11 +188,35 @@
         loop_var: spv_target
         label: "{{ spv_target.host }} PF={{ spv_target.pf }} VF={{ spv_target.vf_full }}"
 
-    - name: Fail if any VF validation failed or left resources behind
-      ansible.builtin.assert:
-        that:
-          - "'failed' not in ((verification_result | default({})).values() | list)"
-          - (odv_leftovers | default([]) | length) == 0
+    - name: Collect failed SR-IOV validation results
+      ansible.builtin.set_fact:
+        _spv_failed_results: >-
+          {{ (verification_result | default({}))
+             | dict2items
+             | selectattr('key', 'match', '^SR-IOV PCI ')
+             | selectattr('value', 'equalto', 'failed')
+             | map(attribute='key') | list }}
+
+    - name: Evaluate automatic SR-IOV validation outcome
+      ansible.builtin.set_fact:
+        _spv_auto_status: >-
+          {{ 'failed'
+             if (_spv_failed_results | length > 0
+                 or (odv_leftovers | default([]) | length) > 0)
+             else ('ok' if (_spv_auto_targets | length > 0)
+                   else 'skipped - no safe free VFs') }}
+
+    - name: Record automatic SR-IOV validation outcome
+      ansible.builtin.include_role:
+        name: validation_common
+        tasks_from: record_result.yml
+      vars:
+        result_key: "SR-IOV PCI automatic validation"
+        result_value: "{{ _spv_auto_status }}"
+        result_comment: >-
+          Targets={{ _spv_auto_targets | length }};
+          failed_checks={{ _spv_failed_results | join('; ') }};
+          leftovers={{ odv_leftovers | default([]) | length }}
 
     - name: Print final validation and cleanup results
       ansible.builtin.debug:
@@ -209,3 +233,9 @@
         content: "{{ {'leader': inventory_hostname, 'targets': _spv_auto_targets, 'results': verification_result | default({}), 'comments': verification_comments | default({}), 'leftovers': odv_leftovers | default([])} | to_nice_json }}"
       delegate_to: localhost
       become: false
+
+    - name: Enforce successful standalone SR-IOV validation
+      ansible.builtin.assert:
+        that:
+          - _spv_auto_status != 'failed'
+      when: not (odv_sriov_consolidated_run | default(false) | bool)

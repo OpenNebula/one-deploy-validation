@@ -186,7 +186,12 @@
         name: "{{ svc.name }}"
       delegate_to: "{{ selected_node }}"
       register: node_services_state
-      failed_when: false
+      changed_when: false
+      until:
+        - node_services_state.status.ActiveState | d('') == 'active'
+      retries: "{{ validation.host_reboot.service_retries | d(30) }}"
+      delay: "{{ validation.host_reboot.service_retry_delay | d(5) }}"
+      ignore_errors: true
       loop: "{{ validation.host_reboot.required_services }}"
       loop_control:
         loop_var: svc
@@ -399,25 +404,58 @@
           {% endfor -%}
           {% endif %}
 
+    - name: "Classify post-reboot journal entries on {{ selected_node }}"
+      when:
+        - validation.host_reboot.check_journal_errors | d(true)
+        - post_boot_journal.rc | d(1) == 0
+      become: true
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - "{{ lookup('file', role_path ~ '/files/classify_boot_journal.py') }}"
+        stdin: >-
+          {{
+            {
+              'lines': _journal_filtered_errors | d([]),
+              'pci_devices': hostvars[selected_node].pci_devices | d([]),
+              'info_patterns': validation.host_reboot.journal_info_patterns
+                | d(host_reboot_journal_info_patterns),
+              'warn_patterns': validation.host_reboot.journal_warn_patterns
+                | d(host_reboot_journal_warn_patterns)
+            } | to_json
+          }}
+      delegate_to: "{{ selected_node }}"
+      register: _journal_classification
+      changed_when: false
+      failed_when: false
+
     - name: "Record: Journalctl boot error check ({{ selected_node }})"
       when: validation.host_reboot.check_journal_errors | d(true)
       ansible.builtin.include_role:
         name: validation_common
         tasks_from: record_result.yml
       vars:
-        _cmd_ok: "{{ (post_boot_journal.rc | d(0)) == 0 }}"
-        _err_count: "{{ (_journal_filtered_errors | default([])) | length }}"
-        _is_clean: "{{ _cmd_ok and (_err_count | int == 0) }}"
+        _journal_ok: >-
+          {{
+            (post_boot_journal.rc | d(1) == 0)
+            and (_journal_classification.rc | d(1) == 0)
+          }}
+        _journal_result: >-
+          {{
+            (_journal_classification.stdout | from_json)
+            if _journal_ok else {}
+          }}
         result_key: "[{{ selected_node }}] System journal post-reboot error check"
-        result_value: "{{ 'ok' if _is_clean else 'failed' }}"
+        result_value: "{{ _journal_result.status | d('failed') }}"
         result_comment: |
-          {% if not _cmd_ok -%}
-          Failed to query journalctl (rc={{ post_boot_journal.rc }}): {{ post_boot_journal.stderr | d('') | trim }}
-          {% elif _err_count | int > 0 -%}
-          Found {{ _err_count }} error entries in journal:
-          {% for err in _journal_filtered_errors | default([]) -%}
-          - {{ err }}
-          {% endfor -%}
+          {% if _journal_ok %}
+          {{ _journal_result.comment }}
+          {% else %}
+          Journal collection or classification failed.
+          {{ post_boot_journal.stderr | d('') }}
+          {{ _journal_classification.stderr | d('') }}
+          {{ _journal_filtered_errors | d([]) | join('\n') }}
           {% endif %}
 
     - name: "Record: OpenNebula node re-monitoring ({{ selected_node }})"

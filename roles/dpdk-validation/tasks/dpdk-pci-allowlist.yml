@@ -10,6 +10,7 @@
     _dpdk_allowlist_duplicates: []
     _dpdk_runtime_duplicates: []
     _dpdk_missing_hardware: []
+    _dpdk_validation_details: {}
 
 - name: Build expected DPDK PCI list from deployment inventory
   ansible.builtin.set_fact:
@@ -37,7 +38,9 @@
 
         {%- if ns.iface_type.startswith('dpdk')
               and ns.devarg | length > 0 -%}
-          {%- set _ = output.append(ns.devarg | lower) -%}
+          {%- set pci = ns.devarg.split(',')[0] | trim | lower -%}
+          {%- set pci = ('0000:' ~ pci) if pci.count(':') == 1 else pci -%}
+          {%- set _ = output.append(pci) -%}
         {%- endif -%}
       {%- endfor -%}
 
@@ -53,23 +56,30 @@
       host: "{{ inventory_hostname }}"
       expected_dpdk_pci_devices: "{{ _dpdk_expected }}"
 
-- name: Skip host without inventory-defined DPDK PCI devices
-  ansible.builtin.include_role:
-    name: validation_common
-    tasks_from: record_result.yml
-  vars:
-    result_key: "DPDK PCI allowlist on {{ inventory_hostname }}"
-    result_value: "skipped — no DPDK PCI devices declared in inventory"
-  when: _dpdk_expected | length == 0
+- name: Probe availability of ovs-vsctl
+  ansible.builtin.shell: command -v ovs-vsctl
+  register: _dpdk_ovs_cli
+  changed_when: false
+  failed_when: false
 
 - name: Validate DPDK PCI allowlist
-  when: _dpdk_expected | length > 0
+  when: >-
+    _dpdk_expected | length > 0
+    or (hostvars[inventory_hostname].ovs | d({}) | length > 0)
+    or (_dpdk_ovs_cli.rc | d(2)) != 1
   block:
+
+    - name: Require OVS discovery capability
+      ansible.builtin.assert:
+        that:
+          - _dpdk_ovs_cli.rc | d(1) == 0
+        fail_msg: Cannot discover expected OVS configuration using ovs-vsctl
 
     - name: Read OVS DPDK EAL allowlist
       ansible.builtin.command:
         argv:
           - ovs-vsctl
+          - --timeout=10
           - get
           - Open_vSwitch
           - "."
@@ -84,8 +94,8 @@
       ansible.builtin.command:
         argv:
           - ovs-vsctl
-          - --data=bare
-          - --no-headings
+          - --timeout=10
+          - --format=json
           - --columns=name,type,options
           - find
           - Interface
@@ -93,26 +103,36 @@
       register: _dpdk_interfaces
       changed_when: false
 
+    - name: Decode runtime OVS DPDK interfaces
+      ansible.builtin.set_fact:
+        _dpdk_runtime_config: "{{ _dpdk_interfaces.stdout | from_json }}"
+
     - name: Parse effective DPDK PCI configuration
       ansible.builtin.set_fact:
         _dpdk_allowlist_raw: >-
           {{
             (_dpdk_extra.stdout | default(''))
             | regex_findall(
-                '(?:-a|--allow)(?:=| +)([0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}[.][0-9A-Fa-f]+)'
+                '(?:-a|--allow)(?:=| +)((?:[0-9A-Fa-f]{4}:)?[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}[.][0-7])'
               )
             | map('lower')
+            | map('regex_replace', '^(?=[0-9a-f]{2}:)', '0000:')
             | list
           }}
+
         _dpdk_runtime_raw: >-
-          {{
-            (_dpdk_interfaces.stdout | default(''))
-            | regex_findall(
-                'dpdk-devargs=([0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}[.][0-9A-Fa-f]+)'
-              )
-            | map('lower')
-            | list
-          }}
+          {%- set output = [] -%}
+          {%- set idx = _dpdk_runtime_config.headings.index('options') -%}
+          {%- for row in _dpdk_runtime_config.data -%}
+            {%- set opts = dict(row[idx][1]) -%}
+            {%- set raw = opts.get('dpdk-devargs', '') | string -%}
+            {%- set pci = raw.split(',')[0] | trim | lower -%}
+            {%- set pci = ('0000:' ~ pci) if pci.count(':') == 1 else pci -%}
+            {%- if pci is match('^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}[.][0-7]$') -%}
+              {%- set _ = output.append(pci) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ output }}
 
     - name: Normalize effective DPDK PCI configuration
       ansible.builtin.set_fact:
@@ -211,6 +231,10 @@
             "{{ _dpdk_allowlist }}"
           runtime_dpdk_devices:
             "{{ _dpdk_runtime }}"
+          runtime_dpdk_interfaces:
+            "{{ _dpdk_runtime_config.data }}"
+          unresolved_dpdk_interfaces:
+            "{{ (_dpdk_runtime_config.data | length) - (_dpdk_runtime_raw | length) }}"
           missing_from_allowlist:
             "{{ _dpdk_allowlist_missing }}"
           unexpected_in_allowlist:
@@ -237,7 +261,8 @@
     - name: Assert DPDK PCI configuration matches inventory
       ansible.builtin.assert:
         that:
-          - _dpdk_extra.rc == 0
+          - _dpdk_expected | length == 0 or _dpdk_extra.rc == 0
+          - _dpdk_runtime_raw | length == _dpdk_runtime_config.data | length
           - _dpdk_expected_raw | length == _dpdk_expected | length
           - _dpdk_allowlist_missing | length == 0
           - _dpdk_allowlist_unexpected | length == 0
@@ -249,6 +274,9 @@
         fail_msg: "{{ _dpdk_validation_details | to_nice_json }}"
 
     - name: Record DPDK PCI allowlist validation success
+      when: >-
+        (_dpdk_expected + _dpdk_allowlist + _dpdk_runtime)
+        | length > 0
       ansible.builtin.include_role:
         name: validation_common
         tasks_from: record_result.yml
